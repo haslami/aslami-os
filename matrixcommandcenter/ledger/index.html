@@ -256,9 +256,10 @@ const LEGACY=Object.fromEntries(Object.entries(HISTORY).map(([k,v])=>[k,v.gross]
 
 /* ---------------- state ---------------- */
 function blank(){return{
-  v:16, savedAt:0,
+  v:17, savedAt:0,
   settings:{
-    rates:{owner:.35,team:.225,junior:.20,soloBonus:.15,tax:.0765,minWage:15},
+    rates:{owner:.35,team:.225,junior:.20,soloBonus:.15,tax:.0765,minWage:15,
+           futa:.006,futaBase:7000,suta:.02376,sutaBase:9000},
     /* see ratesOn(): what applied up to and including each date */
     rateHistory:[{to:"2026-10-04",rates:{owner:.35,team:.25,junior:.225,soloBonus:.15}}],
     dist:{Habib:.175,Ryan:.175,"Savings / Tax":.25,Checking:.40},
@@ -280,7 +281,7 @@ function blank(){return{
     merchantRules:{},
     incent:{review:5, memberFirst:.15, memberNext:.05, split:true, onJob:true}
   },
-  jobs:[], spend:{}, moves:{}, submitted:{}, extras:{}, incentives:[]
+  jobs:[], spend:{}, moves:{}, submitted:{}, extras:{}, incentives:[], qbTax:{}
 };}
 const KEY="matrix-ledger-v3";
 let S=blank(), cloud=null, cloudAt=0, localAt=0;
@@ -377,9 +378,18 @@ function migrate_(st){
     if(!Array.isArray(st.incentives)) st.incentives=[];
     if(!st.settings.incent) st.settings.incent={review:5,memberFirst:.15,memberNext:.05,split:true,onJob:true};
     st.v=16; } }catch(e){}
+  /* v17: employer tax is three taxes, not one flat 7.65% (16 Nov 2026). The two
+     unemployment taxes stop once a person has earned their yearly cap; see
+     empTaxBy(). qbTax holds what QuickBooks actually charged, per period. */
+  try{ if((st.v||0)<17){
+    if(!st.qbTax) st.qbTax={};
+    st.v=17; } }catch(e){}
   /* belt and braces: a rate or setting must never be undefined, whatever the
      version says, because an undefined rate pays somebody the wrong amount. */
   try{ if(st.settings.rates.soloBonus===undefined) st.settings.rates.soloBonus=0.15; }catch(e){}
+  try{ var R17=st.settings.rates, D17={futa:.006,futaBase:7000,suta:.02376,sutaBase:9000};
+    Object.keys(D17).forEach(function(k){ if(R17[k]===undefined) R17[k]=D17[k]; }); }catch(e){}
+  try{ if(!st.qbTax) st.qbTax={}; }catch(e){}
   try{ if(st.settings.depositAmount===undefined) st.settings.depositAmount=50; }catch(e){}
   try{ if(!st.settings.merchantRules) st.settings.merchantRules={}; }catch(e){}
   try{ if(!Array.isArray(st.settings.rateHistory)) st.settings.rateHistory=[]; }catch(e){}
@@ -399,7 +409,7 @@ let saveT=null;
    also schedules a cloud backup, so the worst case is losing the last minute of
    typing rather than losing everything. */
 let cloudDirty=false, cloudT=null, cloudBusy=false, cloudFail=0;
-function save(){ S.savedAt=Date.now(); clearTimeout(saveT); cloudDirty=true;
+function save(){ S.savedAt=Date.now(); clearTimeout(saveT); cloudDirty=true; grossMemo={};
   saveT=setTimeout(()=>{ try{ localStorage.setItem(KEY,JSON.stringify(S)); localAt=Date.now(); paintSync(); }
     catch(e){ toast("Could not save locally — storage may be full."); } },200);
   scheduleCloud(); }
@@ -849,6 +859,54 @@ function extraSplit(p){
   return o;
 }
 
+/* ---- EMPLOYER TAX (v17, 16 Nov 2026) ----------------------------------------
+   It is three taxes, not one rate. A flat 7.65% left out the two unemployment
+   taxes and came in about a fifth under what QuickBooks actually charged.
+     Social Security + Medicare   rates.tax   7.65% of every dollar of gross
+     Federal unemployment (FUTA)  rates.futa  0.6%   of the first $7,000 a person earns in the year
+     Missouri unemployment (SUTA) rates.suta  2.376% of the first $9,000 a person earns in the year
+   So a new hire costs about 10.6% on top until they pass the caps, and then
+   7.65%. Everyone starts over on 1 January.
+   "Earned in the year" is each person's QuickBooks gross in the earlier pay
+   periods paid in the same year. That comes from the ledger where a period has
+   jobs, and from the old book's pay columns before the ledger existed.
+   When QuickBooks has run the payroll, its real figure goes in qbTax[period]
+   and replaces this estimate everywhere, so a few cents of rounding never
+   stay on the books. */
+const payYear=p=>new Date(p.end+3*DAY).getUTCFullYear();   // paid the week after the period closes
+let grossMemo={};          // cleared by save() and renderAll(): payroll() is pure, but not free
+function grossOf(pid){
+  if(grossMemo[pid]) return grossMemo[pid];
+  const g={};
+  payroll(pid).filter(r=>!r.owner).forEach(r=>{ g[r.name]=r2((g[r.name]||0)+Math.max(0,r.gross)); });
+  if(!Object.keys(g).length){
+    /* Before the ledger: the old book's pay rows are [name, commission, tips, total].
+       Two of its tabs carry numbers where the names belong; skip those rows. */
+    const h=HISTORY[pid];
+    ((h&&h.pay)||[]).forEach(row=>{ const n=String(row[0]||"").trim(), tot=num(row[3]);
+      if(!n||!isNaN(Number(n))||n==="Other"||isOwner(n)||tot<=0) return;
+      g[n]=r2((g[n]||0)+tot); });
+  }
+  return (grossMemo[pid]=g);
+}
+function ytdBefore(pid){
+  const p=PERIODS.find(x=>x.id===pid), y={}; if(!p) return y;
+  PERIODS.forEach(q=>{ if(q.start>=p.start||payYear(q)!==payYear(p)) return;
+    const g=grossOf(q.id); Object.keys(g).forEach(n=>{ y[n]=r2((y[n]||0)+g[n]); }); });
+  return y;
+}
+function empTaxBy(pid){
+  const R=S.settings.rates, before=ytdBefore(pid), g=grossOf(pid), out={};
+  Object.keys(g).forEach(n=>{
+    const gross=g[n], ytd=before[n]||0;
+    const under=base=>Math.max(0,Math.min(gross,num(base)-ytd));
+    const fica=r2(gross*num(R.tax)), futa=r2(under(R.futaBase)*num(R.futa)), suta=r2(under(R.sutaBase)*num(R.suta));
+    out[n]={gross,ytd,fica,futa,suta,tax:r2(fica+futa+suta)};
+  });
+  return out;
+}
+const qbTaxOf=p=>{ const v=S.qbTax&&S.qbTax[p]; return (v===undefined||v===null||v==="")?null:r2(num(v)); };
+
 function totals(p){
   const js=jobsIn(p), done=js.filter(j=>j.status==="Completed");
   const revenue=r2(done.reduce((a,j)=>a+num(j.price),0));
@@ -870,7 +928,10 @@ function totals(p){
   // Gross wages = what goes on the QuickBooks pay run (tips and bonuses in,
   // reimbursements OUT — a reimbursement is not earnings and is not taxed).
   const empWages=r2(empComm+empTipsPay+empAdj+X.empBonus-X.empDeduct);
-  const empTax=r2(empWages*S.settings.rates.tax);
+  const ET=empTaxBy(p), etSum=k=>r2(Object.keys(ET).reduce((a,n)=>a+ET[n][k],0));
+  const empTaxEst=etSum("tax"), empTaxQB=qbTaxOf(p);
+  const empTax=empTaxQB===null?empTaxEst:empTaxQB;
+  const taxParts={fica:etSum("fica"),futa:etSum("futa"),suta:etSum("suta"),by:ET};
   // COST to the business excludes tips: they arrive from the customer and leave
   // to the crew, and they were never counted in revenue, so they must not be
   // subtracted from it either. Owners are a draw, so no employer tax on them.
@@ -897,7 +958,7 @@ function totals(p){
   const ksSales=r2(done.reduce((a,j)=>a+ksPart(j),0));
   const labor=r2(ownerCost+empCost);
   return {revenue,tips,ownerComm:r2(ownerComm),empComm:r2(empComm),empTips,empAdj,ownerTips,ownerAdj,
-    empWages,empTax,empCost,ownerCost,reimb,x:X,deposits,
+    empWages,empTax,empTaxEst,empTaxQB,taxParts,empCost,ownerCost,reimb,x:X,deposits,
     tipsCash,empTipsCash,empTipsPay,
     tipOut:r2(tipOut),adj:r2(adj),hours:r2(hours),opex,net,cashIn,ksSales,labor,
     jobs:done.length, solo:done.filter(j=>(j.techs||[]).filter(Boolean).length===1).length,
@@ -1035,7 +1096,7 @@ function renderPeriod(){
         <b>Through payroll</b> is the part that landed in your bank alongside the card payment. You are
         holding it for them and it goes out on the pay run. Employer payroll tax is charged on that part,
         which is the one bit of a tip that genuinely costs you money — about
-        ${money(r2((t.tips-t.tipsCash)*S.settings.rates.tax))} this period.</p>
+        ${money(r2((t.tips-t.tipsCash)*(t.empWages>0?t.empTax/t.empWages:S.settings.rates.tax)))} this period.</p>
     </div>`;
   $("#goMoves").addEventListener("click",()=>$$(".nav").find(b=>b.dataset.v==="moves").click());
   $("#markSub").addEventListener("click",()=>{S.submitted[CUR]=!S.submitted[CUR];save();renderAll();});
@@ -1136,18 +1197,29 @@ function renderPayroll(){
   const P=plan(CUR), t=P.t, p=PERIODS.find(x=>x.id===CUR), mw=S.settings.rates.minWage;
   const emp=P.pr.filter(r=>!r.owner), own=P.pr.filter(r=>r.owner);
   $("#viewSub").textContent=p.short;
+  /* Deductions (a tool, training time) come out of COMMISSION, so QuickBooks'
+     Commission field takes commission minus deductions — not the commission
+     earned. Spelled out here so it is never worked out by hand on payday. */
+  const ET=t.taxParts.by, R=S.settings.rates;
+  const pctx=v=>(Math.round(num(v)*1e5)/1e3)+"%";
+  const commPay=r=>r2(r.comm-r.deduct);
+  const dedNote=r=>r.items.filter(it=>it.type==="Deduction")
+    .map(it=>esc(it.note||"no reason given")+" "+money(num(it.amount))).join(" · ");
   const card=r=>`<div class="qbcard"><div class="nm">${esc(r.name)}
       <span class="pill mut">${esc(r.role)}</span>${r.solo?`<span class="pill solo">${r.solo} solo</span>`:""}
       ${r.under?`<span class="pill neg">under floor</span>`:""}</div>
-    <div class="qbrow"><span>Commission</span><span>${money(r.comm)}</span></div>
-    <div class="qbrow"><span>Tips ${r.tipCash?'<span class="hint">through payroll</span>':""}</span><span>${money(r.tipPay)}</span></div>
+    ${r.deduct?`<div class="qbrow"><span>Commission earned</span><span>${money(r.comm)}</span></div>
+    <div class="qbrow" style="color:var(--neg)"><span>− Deductions</span><span>${money(-r.deduct)}</span></div>
+    <div class="qbrow tot"><span>Commission to pay</span><span>${money(commPay(r))}</span></div>`
+    :`<div class="qbrow"><span>Commission</span><span>${money(r.comm)}</span></div>`}
+    <div class="qbrow"><span>${r.owner?"Tips":"Paycheck tips"} ${r.tipCash?'<span class="hint">through payroll</span>':""}</span><span>${money(r.tipPay)}</span></div>
     ${r.tipCash?`<div class="qbrow" style="color:var(--cash)">
       <span>Cash tips <span class="pill cash">already taken</span></span><span>${money(r.tipCash)}</span></div>`:""}
     ${r.adj?`<div class="qbrow"><span>Job adjustments</span><span>${money(r.adj)}</span></div>`:""}
     ${r2(r.bonus-r.inc)?`<div class="qbrow"><span>Bonus <span class="pill warn">taxed</span></span><span>${money(r2(r.bonus-r.inc))}</span></div>`:""}
     ${r.inc?`<div class="qbrow"><span>Incentives <span class="pill warn">taxed</span></span><span>${money(r.inc)}</span></div>`:""}
-    ${r.deduct?`<div class="qbrow"><span>Deduction</span><span>${money(-r.deduct)}</span></div>`:""}
     <div class="qbrow tot"><span>GROSS <span class="hint">taxable</span></span><span>${money(r.gross)}</span></div>
+    ${(!r.owner&&ET[r.name])?`<div class="qbrow"><span>Employer tax on top <span class="hint">${(ET[r.name].gross?ET[r.name].tax/ET[r.name].gross*100:0).toFixed(2)}%, est.</span></span><span>${money(ET[r.name].tax)}</span></div>`:""}
     ${r.reimb?`<div class="qbrow"><span>Reimbursement <span class="pill pos">not taxed</span></span><span>${money(r.reimb)}</span></div>
     <div class="qbrow tot"><span>TAKE HOME</span><span>${money(r.payout)}</span></div>`:""}
     <div class="qbrow"><span>Hours</span><span>${r.hours||"—"}</span></div>
@@ -1168,22 +1240,61 @@ function renderPayroll(){
         bookN?bookN+(bookN===1?" job looks like a code booking but isn't matched":" jobs look like code bookings but aren't matched"):""].filter(Boolean).join(", and ")}.
         Nothing there is in these paychecks until you approve it.</p>
       <div class="bar"><button class="pri sm" id="goInc">Open Incentives</button></div></div>`:"";
-  $("#v-payroll").innerHTML=`${nudge}
+  const negDed=emp.filter(r=>commPay(r)<0);
+  const dedCard=emp.length?`<div class="card"><h2>Commission − deductions</h2>
+      <p class="sub">Deductions come out of commission pay. <b>Commission to pay</b> is the number for each person's
+        Commission line in QuickBooks; tips and bonuses go on their own lines as before.</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Person</th><th class="n">Commission earned</th><th class="n">Deductions</th><th>What for</th>
+          <th class="n">Commission to pay</th></tr></thead>
+        <tbody>${emp.map(r=>`<tr><td><b>${esc(r.name)}</b></td>
+          <td class="n">${money(r.comm)}</td>
+          <td class="n"${r.deduct?' style="color:var(--neg)"':""}>${r.deduct?money(-r.deduct):"—"}</td>
+          <td>${dedNote(r)||'<span class="hint">none</span>'}</td>
+          <td class="n"><b>${money(commPay(r))}</b></td></tr>`).join("")}</tbody>
+        <tfoot><tr><td>Total</td><td class="n">${money(t.empComm)}</td><td class="n">${t.x.empDeduct?money(-t.x.empDeduct):"—"}</td>
+          <td></td><td class="n">${money(r2(t.empComm-t.x.empDeduct))}</td></tr></tfoot>
+      </table></div>
+      ${negDed.length?`<p class="hint" style="margin-top:.55rem;color:var(--neg)">${negDed.map(r=>esc(r.name)).join(" and ")}
+        ${negDed.length===1?"has":"have"} more deducted than earned in commission. QuickBooks can't pay a negative
+        commission, so take the rest out next period.</p>`:""}
+      <p class="hint" style="margin-top:.55rem">${t.x.empDeduct?"":"No deductions this period, so commission to pay is the commission earned. "}
+        To take something out, add it under <b>Bonuses, reimbursements &amp; deductions</b> below with the type <b>Deduction</b>.</p>
+    </div>`:"";
+  const tp=t.taxParts, qbT=t.empTaxQB, diff=qbT===null?0:r2(qbT-t.empTaxEst);
+  const underCap=emp.filter(r=>ET[r.name]&&(ET[r.name].futa>0||ET[r.name].suta>0)).map(r=>esc(r.name));
+  const pastCap=emp.filter(r=>ET[r.name]&&ET[r.name].gross>0&&!ET[r.name].futa&&!ET[r.name].suta).map(r=>esc(r.name));
+  const taxCard=emp.length?`<div class="qbcard"><div class="nm">Employer tax <span class="pill ${qbT===null?"warn":"pos"}">${qbT===null?"estimate":"from QuickBooks"}</span></div>
+      <div class="qbrow"><span>Social Security + Medicare <span class="hint">${pctx(R.tax)} of all gross</span></span><span>${money(tp.fica)}</span></div>
+      <div class="qbrow"><span>Federal unemployment <span class="hint">${pctx(R.futa)} of each person's first ${money0(R.futaBase)} a year</span></span><span>${money(tp.futa)}</span></div>
+      <div class="qbrow"><span>Missouri unemployment <span class="hint">${pctx(R.suta)} of each person's first ${money0(R.sutaBase)} a year</span></span><span>${money(tp.suta)}</span></div>
+      <div class="qbrow tot"><span>Estimate</span><span>${money(t.empTaxEst)}</span></div>
+      <div class="f" style="margin-top:.55rem"><label for="qbTaxIn">QuickBooks charged</label>
+        <input id="qbTaxIn" type="number" step="0.01" min="0" inputmode="decimal" placeholder="employer taxes from the pay run" value="${qbT===null?"":qbT.toFixed(2)}"></div>
+      <p class="hint" style="margin-top:.45rem">${qbT===null
+        ?"After you submit the pay run, type the employer taxes QuickBooks shows. That figure then replaces the estimate in this period's net income."
+        :"Using QuickBooks' "+money(qbT)+" for this period"+(Math.abs(diff)>=0.005?" (the estimate was "+money(Math.abs(diff))+(diff>0?" lower":" higher")+")":", same as the estimate")+". Clear the box to go back to the estimate."}</p>
+      ${(underCap.length||pastCap.length)?`<p class="hint">${underCap.length?"Still under the unemployment caps this year: "+underCap.join(", ")+". ":""}${pastCap.length?"Past them: "+pastCap.join(", ")+" (7.65% only).":""}</p>`:""}
+    </div>`:"";
+  $("#v-payroll").innerHTML=`${nudge}${dedCard}
     <div class="card"><h2>QuickBooks direct deposit — employees</h2>
-      <p class="sub">Type these gross amounts into the QuickBooks pay run for ${esc(p.short)}. Nothing here needs recalculating there.</p>
+      <p class="sub">Type these into the QuickBooks pay run for ${esc(p.short)}: commission to pay on the Commission line, then tips and
+        bonuses on theirs. The gross is what QuickBooks should come to.</p>
       ${emp.length?`<div class="qb">${emp.map(card).join("")}</div>
       <div class="bar"><button class="pri" id="copyQB">Copy for QuickBooks</button>
         <span class="hint">Gross <b class="mono">${money(t.empWages)}</b> + employer tax <b class="mono">${money(t.empTax)}</b>
-        = fund <b class="mono">${money(P.qbCost)}</b></span></div>`:`<div class="empty">No employee work in this period.</div>`}
+        = fund <b class="mono">${money(P.qbCost)}</b></span></div>
+      <div style="margin-top:.75rem;max-width:40rem">${taxCard}</div>`:`<div class="empty">No employee work in this period.</div>`}
     </div>
     <div class="card"><h2>Owner work pay — not payroll</h2>
       <p class="sub">Habib and Ryan take this as an owner draw, paid from cash first then by transfer. See Money moves.</p>
       ${own.length?`<div class="qb">${own.map(card).join("")}</div>`:`<div class="empty">No owner work this period.</div>`}
     </div>
-    <div class="card"><h2>Bonuses &amp; reimbursements</h2>
+    <div class="card"><h2>Bonuses, reimbursements &amp; deductions</h2>
       <p class="sub">Anything that changes someone's pay but is not commission. The type matters —
         a <b>bonus</b> is taxable earnings and rides in the QuickBooks gross; a <b>reimbursement</b> is
-        his own money coming back, so it is never taxed and books as a business expense instead.</p>
+        his own money coming back, so it is never taxed and books as a business expense instead;
+        a <b>deduction</b> comes out of his commission (see Commission − deductions at the top).</p>
       ${extrasIn(CUR).length?`<div class="scroll"><table>
         <thead><tr><th>Person</th><th>Type</th><th>Reason</th><th class="n">Amount</th><th></th></tr></thead>
         <tbody>${extrasIn(CUR).map(e=>`<tr>
@@ -1208,7 +1319,7 @@ function renderPayroll(){
       <div class="scroll"><table>
         <thead><tr><th>Person</th><th>Type</th><th class="n">Jobs</th><th class="n">Solo</th><th class="n">Revenue worked</th>
           <th class="n">Commission</th><th class="n">Tips<br><span class="hint">payroll</span></th><th class="n">Cash tips<br><span class="hint">already taken</span></th><th class="n">Adj</th><th class="n">Bonus</th><th class="n">Incentives</th>
-          <th class="n">Gross</th><th class="n">Reimb</th><th class="n">Take home</th>
+          <th class="n">Deduct</th><th class="n">Gross</th><th class="n">Reimb</th><th class="n">Take home</th>
           <th class="n">Hours</th><th class="n">$/hr</th></tr></thead>
         <tbody>${P.pr.map(r=>`<tr><td><b>${esc(r.name)}</b></td>
           <td>${r.owner?'<span class="pill mut">draw</span>':'<span class="pill mut">W-2</span>'}</td>
@@ -1216,6 +1327,7 @@ function renderPayroll(){
           <td class="n">${money(r.comm)}</td><td class="n">${money(r.tipPay)}</td><td class="n" style="color:var(--cash)">${r.tipCash?money(r.tipCash):"—"}</td><td class="n">${r.adj?money(r.adj):"—"}</td>
           <td class="n">${r2(r.bonus-r.inc)?money(r2(r.bonus-r.inc)):"—"}</td>
           <td class="n">${r.inc?money(r.inc):"—"}</td>
+          <td class="n">${r.deduct?money(-r.deduct):"—"}</td>
           <td class="n"><b>${money(r.gross)}</b></td><td class="n">${r.reimb?money(r.reimb):"—"}</td>
           <td class="n"><b>${money(r.payout)}</b></td><td class="n">${r.hours||"—"}</td>
           <td class="n">${isFinite(r.rate)?money(r.rate):"—"}</td></tr>`).join("")}</tbody></table></div></div>`;
@@ -1228,14 +1340,28 @@ function renderPayroll(){
     save(); renderAll(); toast("Added.");});
   $$("[data-delx]").forEach(b=>b.addEventListener("click",()=>{
     S.extras[CUR]=(S.extras[CUR]||[]).filter(e=>e.id!==b.dataset.delx); save(); renderAll();}));
+  const qi=$("#qbTaxIn");
+  if(qi) qi.addEventListener("change",()=>{
+    const v=qi.value.trim();
+    if(!S.qbTax) S.qbTax={};
+    if(v===""){ delete S.qbTax[CUR]; save(); renderAll(); toast("Back to the estimate for "+p.short+"."); return; }
+    const a=r2(Math.abs(num(v)));
+    S.qbTax[CUR]=a; save(); renderAll(); toast("Employer tax for "+p.short+" set to QuickBooks' "+money(a)+".");});
   const c=$("#copyQB");
   if(c) c.addEventListener("click",()=>{
     const txt=[p.label+" — QuickBooks direct deposit",""]
-      .concat(emp.map(r=>r.name+"   gross "+money(r.gross)+"   hours "+(r.hours||0)+
-        (r.tipCash?"   [excludes "+money(r.tipCash)+" of cash tips already split on the job]":"")+
-        (r.inc?"   [includes "+money(r.inc)+" of incentives — enter as a bonus line]":"")+
-        (r.reimb?"   + reimbursement "+money(r.reimb)+" (non-taxable, enter as a reimbursement line)":"")))
-      .concat(["","Total gross "+money(t.empWages),"Employer tax "+money(t.empTax),
+      .concat(emp.map(r=>{
+        const bonus=r2(r.bonus);
+        return r.name+"   commission "+money(commPay(r))+
+          (r.deduct?" ("+money(r.comm)+" earned − "+money(r.deduct)+" deductions)":"")+
+          "   paycheck tips "+money(r.tipPay)+
+          (bonus?"   bonus "+money(bonus)+(r.inc?" (incl. "+money(r.inc)+" incentives)":""):"")+
+          (r.adj?"   adjustments "+money(r.adj):"")+
+          "   = gross "+money(r.gross)+"   hours "+(r.hours||0)+
+          (r.tipCash?"   [excludes "+money(r.tipCash)+" of cash tips already split on the job]":"")+
+          (r.reimb?"   + reimbursement "+money(r.reimb)+" (non-taxable, enter as a reimbursement line)":""); }))
+      .concat(["","Total gross "+money(t.empWages),
+               "Employer tax "+money(t.empTax)+(t.empTaxQB===null?" (estimate)":" (from QuickBooks)"),
                "Reimbursements "+money(t.x.empReimb)+" (not wages)","Fund "+money(P.qbCost)]).join("\n");
     navigator.clipboard&&navigator.clipboard.writeText(txt).then(()=>toast("Copied."),()=>toast("Copy blocked."));});
 }
@@ -2011,7 +2137,8 @@ function renderSpend(){
               <span class="hint">the W-2 crew, tips excluded</span></td>
               <td class="n">${money(-r2(t.empCost-t.empTax))}</td>
               <td class="n">${t.revenue?pct((t.empCost-t.empTax)/t.revenue):"—"}</td></tr>
-          <tr><td>— Employer payroll tax <span class="hint">${pct(S.settings.rates.tax)} of gross wages, charged on tips too</span></td>
+          <tr><td>— Employer payroll tax <span class="hint">${t.empTaxQB!==null?"what QuickBooks charged":
+              "Social Security + Medicare, plus federal and Missouri unemployment until each person's yearly cap"}, charged on tips too</span></td>
               <td class="n">${money(-t.empTax)}</td>
               <td class="n">${t.revenue?pct(t.empTax/t.revenue):"—"}</td></tr>
           <tr style="border-bottom:1px solid var(--line2)"><td><b>Total labor</b></td>
@@ -2299,7 +2426,10 @@ function renderSetup(){
   $("#viewSub").textContent="rates, reserves, crew, backups";
   const r=S.settings.rates, rs=S.settings.reserve;
   const F=[["owner","Owner rate","%"],["team","Team Lead rate (2+)","%"],["junior","Technician rate","%"],
-           ["soloBonus","Solo bonus (on top)","%"],["tax","Employer payroll tax","%"],["minWage","Minimum wage","$"]];
+           ["soloBonus","Solo bonus (on top)","%"],["minWage","Minimum wage","$"],
+           ["tax","Employer Social Security + Medicare","%"],
+           ["futa","Federal unemployment (FUTA)","%"],["futaBase","FUTA yearly cap per person","$"],
+           ["suta","Missouri unemployment","%"],["sutaBase","Missouri yearly cap per person","$"]];
   $("#v-setup").innerHTML=`
     <div class="card"><h2>Put this on your desktop and your phone</h2>
       <p class="sub">One copy, same data everywhere — as long as you always open it from this same link.</p>
@@ -2334,7 +2464,7 @@ function renderSetup(){
     <div class="two">
       <div class="card"><h2>Commission rates</h2>
         <div class="grid">${F.map(([k,l,u])=>`<div class="f"><label>${l}</label>
-          <input type="number" step="${u==="%"?"0.5":"0.25"}" value="${u==="%"?(r[k]*100).toFixed(2):r[k]}" data-r="${k}" data-u="${u}"></div>`).join("")}</div>
+          <input type="number" step="any" value="${u==="%"?parseFloat((r[k]*100).toFixed(4)):r[k]}" data-r="${k}" data-u="${u}"></div>`).join("")}</div>
         <p class="hint" style="margin-top:.7rem">A crew of two costs you both their rates — two Team Leads
           at ${pct(r.team)} each is ${pct(r.team*2)} of the job. Working alone earns a person
           <b>their own rate plus ${pct(r.soloBonus)}</b> — so it is not the same number for everybody.
@@ -2344,6 +2474,11 @@ function renderSetup(){
           <b>Owner</b> ${pct(r.owner)} → ${pct(r.owner+r.soloBonus)} ·
           <b>Team Lead</b> ${pct(r.team)} → ${pct(r.team+r.soloBonus)} ·
           <b>Technician</b> ${pct(r.junior)} → ${pct(r.junior+r.soloBonus)}.</p>
+        <p class="hint"><b>Employer tax</b> is worked out per person, the way QuickBooks does it: Social Security +
+          Medicare on every dollar, and the two unemployment taxes only until that person passes the yearly cap.
+          Everyone starts over on 1 January. Your Missouri rate is on your yearly rate notice from the state and in
+          QuickBooks' payroll tax settings; ${(Math.round(r.suta*1e5)/1e3)}% is the standard rate for a new employer.
+          On Payroll, type what QuickBooks actually charged and it replaces the estimate.</p>
         ${(S.settings.rateHistory||[]).length?`<p class="hint" style="margin-top:.6rem"><b>Rates have a start date.</b>
           ${S.settings.rateHistory.map(h=>`Jobs up to <b>${esc(fmtLong(h.to))}</b> pay Team Lead ${pct(h.rates.team)},
             Technician ${pct(h.rates.junior)}, Owner ${pct(h.rates.owner)}, solo +${pct(h.rates.soloBonus)}.`).join(" ")}
@@ -2504,6 +2639,7 @@ function loadSample(){
 
 /* ---- boot ---- */
 function renderAll(){
+  grossMemo={};
   fillPeriods();
   ({period:renderPeriod,moves:renderMoves,payroll:renderPayroll,incent:renderIncent,jobs:renderJobs,
     spend:renderSpend,months:renderMonths,year:renderYear,setup:renderSetup})[VIEW]();
