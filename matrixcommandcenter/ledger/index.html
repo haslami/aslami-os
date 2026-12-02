@@ -155,6 +155,7 @@ tfoot td{font-weight:800;background:var(--surf2);border-top:1px solid var(--line
 .qbcard .nm{font-weight:800;letter-spacing:-.02em;margin-bottom:.4rem;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
 .qbrow{display:flex;justify-content:space-between;gap:.8rem;font-size:.83rem;padding:.14rem 0}
 .qbrow span:last-child{font-family:"JetBrains Mono",monospace}
+.qbrow span.hint{font-family:inherit}
 .qbrow.tot{border-top:1px solid var(--line2);margin-top:.28rem;padding-top:.32rem;font-weight:800}
 .spendrow{display:grid;grid-template-columns:1fr 7.5rem 4.5rem;gap:.5rem;align-items:center;margin-bottom:.35rem}
 .spendrow .track{grid-column:1/-1;background:var(--surf3);border-radius:4px;height:6px;overflow:hidden;margin-top:-.15rem}
@@ -256,7 +257,7 @@ const LEGACY=Object.fromEntries(Object.entries(HISTORY).map(([k,v])=>[k,v.gross]
 
 /* ---------------- state ---------------- */
 function blank(){return{
-  v:17, savedAt:0,
+  v:18, savedAt:0,
   settings:{
     rates:{owner:.35,team:.225,junior:.20,soloBonus:.15,tax:.0765,minWage:15,
            futa:.006,futaBase:7000,suta:.02376,sutaBase:9000},
@@ -281,7 +282,8 @@ function blank(){return{
     merchantRules:{},
     incent:{review:5, memberFirst:.15, memberNext:.05, split:true, onJob:true}
   },
-  jobs:[], spend:{}, moves:{}, submitted:{}, extras:{}, incentives:[], qbTax:{}
+  jobs:[], spend:{}, moves:{}, submitted:{}, extras:{}, incentives:[], qbTax:{},
+  cashBox:{start:"PP23",carry:{},took:{}}
 };}
 const KEY="matrix-ledger-v3";
 let S=blank(), cloud=null, cloudAt=0, localAt=0;
@@ -384,12 +386,21 @@ function migrate_(st){
   try{ if((st.v||0)<17){
     if(!st.qbTax) st.qbTax={};
     st.v=17; } }catch(e){}
+  /* v18: the cash box (1 Dec 2026). Cash only ever pays the owners' work pay, so
+     what they don't take stays in the box and carries into the next period
+     instead of being deposited. It starts at PP23, the first period whose cash
+     was kept; every period before it keeps the old one-period rule. */
+  try{ if((st.v||0)<18){
+    if(!st.cashBox) st.cashBox={start:"PP23",carry:{},took:{}};
+    st.v=18; } }catch(e){}
   /* belt and braces: a rate or setting must never be undefined, whatever the
      version says, because an undefined rate pays somebody the wrong amount. */
   try{ if(st.settings.rates.soloBonus===undefined) st.settings.rates.soloBonus=0.15; }catch(e){}
   try{ var R17=st.settings.rates, D17={futa:.006,futaBase:7000,suta:.02376,sutaBase:9000};
     Object.keys(D17).forEach(function(k){ if(R17[k]===undefined) R17[k]=D17[k]; }); }catch(e){}
   try{ if(!st.qbTax) st.qbTax={}; }catch(e){}
+  try{ if(!st.cashBox) st.cashBox={start:"PP23",carry:{},took:{}};
+    if(!st.cashBox.carry) st.cashBox.carry={}; if(!st.cashBox.took) st.cashBox.took={}; }catch(e){}
   try{ if(st.settings.depositAmount===undefined) st.settings.depositAmount=50; }catch(e){}
   try{ if(!st.settings.merchantRules) st.settings.merchantRules={}; }catch(e){}
   try{ if(!Array.isArray(st.settings.rateHistory)) st.settings.rateHistory=[]; }catch(e){}
@@ -409,7 +420,7 @@ let saveT=null;
    also schedules a cloud backup, so the worst case is losing the last minute of
    typing rather than losing everything. */
 let cloudDirty=false, cloudT=null, cloudBusy=false, cloudFail=0;
-function save(){ S.savedAt=Date.now(); clearTimeout(saveT); cloudDirty=true; grossMemo={};
+function save(){ S.savedAt=Date.now(); clearTimeout(saveT); cloudDirty=true; grossMemo={}; cashMemo=null;
   saveT=setTimeout(()=>{ try{ localStorage.setItem(KEY,JSON.stringify(S)); localAt=Date.now(); paintSync(); }
     catch(e){ toast("Could not save locally — storage may be full."); } },200);
   scheduleCloud(); }
@@ -998,25 +1009,62 @@ function payroll(p){
     return r;}).sort((a,b)=>(a.owner===b.owner)?b.gross-a.gross:(a.owner?-1:1));
 }
 
+/* THE CASH BOX — cash, cheques written to Habib and drawer tips are only ever
+   used to pay the owners for their work. What they don't take in a period is
+   NOT deposited: it stays in the box and carries into the next period, so cash
+   from a period the owners didn't work still pays them the next time they do.
+   From cashBox.start on, each period:
+     carried in  = last period's leftover, or the counted amount in carry[p]
+     in the box  = carried in + cash collected this period
+     taken out   = owner work pay, up to what is in the box, or took[p]
+     carried out = in the box - taken out
+   Periods before the start keep the old one-period rule untouched, so their
+   history and tax reserve do not move. */
+let cashMemo=null;      // cleared by save() and renderAll(), like grossMemo
+const setAmt=v=>(v===undefined||v===null||v==="")?null:r2(Math.max(0,num(v)));
+function cashBook(){
+  if(cashMemo&&cashMemo.S===S&&cashMemo.at===S.savedAt) return cashMemo.book;
+  const cb=S.cashBox||{}, i0=PERIODS.findIndex(p=>p.id===cb.start), book={};
+  let carry=0;
+  if(i0>-1) PERIODS.slice(i0).forEach(p=>{
+    const cashIn=totals(p.id).cashIn;
+    const ownerPay=r2(payroll(p.id).filter(r=>r.owner).reduce((a,r)=>a+r.gross,0));
+    const carryCalc=carry, carrySet=setAmt((cb.carry||{})[p.id]), carryIn=carrySet===null?carry:carrySet;
+    const inBox=r2(carryIn+cashIn), auto=r2(Math.min(inBox,ownerPay));
+    const tookSet=setAmt((cb.took||{})[p.id]);
+    const took=tookSet===null?auto:r2(Math.min(tookSet,inBox));
+    carry=r2(inBox-took);
+    book[p.id]={carryIn,carryCalc,carrySet:carrySet!==null,cashIn,inBox,ownerPay,auto,took,
+      tookSet:tookSet!==null,over:tookSet!==null&&tookSet>inBox+0.004,carryOut:carry};
+  });
+  cashMemo={S,at:S.savedAt,book};
+  return book;
+}
+
 /* THE MONEY PLAN — cash first to owners, then what to move and why */
 function plan(p){
   const t=totals(p), pr=payroll(p), rs=S.settings.reserve;
   const owners=pr.filter(r=>r.owner);
   const ownerPay=r2(owners.reduce((a,r)=>a+r.gross,0));
-  const cashToOwners=r2(Math.min(t.cashIn, ownerPay));
+  /* the cash owners are paid from: this period's collections on the old rule,
+     or what they take out of the cash box from cashBox.start on */
+  const box=cashBook()[p]||null;
+  const cashOut=box?box.took:t.cashIn;
+  const cashToOwners=r2(Math.min(cashOut, ownerPay));
+  const cashExtra=box?r2(Math.max(0, box.took-ownerPay)):0;   // taken beyond work pay
   // split the available cash between owners in proportion to what each earned
   const share=owners.map(r=>({name:r.name, earned:r.gross,
     cash:ownerPay? r2(cashToOwners*(r.gross/ownerPay)) : 0}));
   share.forEach(s=>s.transfer=r2(s.earned-s.cash));
   const ownerTransfer=r2(Math.max(0, ownerPay-cashToOwners));
-  const cashLeft=r2(Math.max(0, t.cashIn-cashToOwners));
+  const cashLeft=box?box.carryOut:r2(Math.max(0, t.cashIn-cashToOwners));
   const taxBaseAmt = rs.taxBase==="transfer" ? ownerTransfer : ownerPay;
   const incomeTaxSave=r2(taxBaseAmt*rs.incomeTax);
   const ksSave=r2(t.ksSales*rs.ksSalesTax);
   const qbRun=r2(t.empWages);
   const qbCost=r2(t.empWages+t.empTax);
   const distr=Object.keys(S.settings.dist).map(k=>({k,pctv:S.settings.dist[k],amt:r2(t.net*S.settings.dist[k])}));
-  return {t,pr,owners,ownerPay,cashToOwners,share,ownerTransfer,cashLeft,
+  return {t,pr,owners,ownerPay,cashToOwners,share,ownerTransfer,cashLeft,box,cashExtra,
     incomeTaxSave,ksSave,taxBaseAmt,qbRun,qbCost,distr,
     toSavings:r2(incomeTaxSave+ksSave)};
 }
@@ -1052,7 +1100,8 @@ function renderPeriod(){
         ${t.jobs?`<span>${t.jobs} jobs · ${t.solo} solo</span>`:""}</div></div>
     <div class="kpis">
       ${kpi("Job revenue",money0(t.revenue),"tips excluded")}
-      ${kpi("In hand",money0(t.cashIn),"cash, cheques to you, drawer tips — pays owners first","cash")}
+      ${P.box?kpi("Cash box",money0(P.box.inBox),money0(P.box.carryIn)+" carried in + "+money0(t.cashIn)+" collected — pays owners first","cash")
+        :kpi("In hand",money0(t.cashIn),"cash, cheques to you, drawer tips — pays owners first","cash")}
       ${t.deposits?kpi("Online deposits",money0(t.deposits),"taken on Stripe up front","cash"):""}
       ${kpi("Owner work pay",money0(P.ownerPay),"Habib + Ryan")}
       ${kpi("Employee wages",money0(t.empWages),"through QuickBooks")}
@@ -1129,29 +1178,61 @@ function renderMoves(){
       <button class="tick" data-mv="${id}" aria-label="Mark done">${done[id]?"✓":""}</button>
       <div><div class="what">${what}</div><div class="why">${why}</div></div>
       <div class="amt">${money(amt)}</div></div>`;
+  const B=P.box, pi=PERIODS.findIndex(x=>x.id===CUR), prevP=PERIODS[pi-1], nextP=PERIODS[pi+1];
+  const nextTxt=nextP?nextP.short:"the next period";
   const cashRows=P.share.filter(s=>s.cash>0.004)
-    .map(s=>mv("cash-"+s.name,"cash",esc(s.name)+" takes "+money(s.cash)+" from money already in hand",
-      "Part of the "+money(s.earned)+" they earned working jobs, settled from cash collected and any cheque written to them directly. That money never passed through the business account, so there is no transfer and no tax reserve on this part.",s.cash)).join("");
+    .map(s=>mv("cash-"+s.name,"cash",esc(s.name)+" takes "+money(s.cash)+(B?" from the cash box":" from money already in hand"),
+      "Part of the "+money(s.earned)+" they earned working jobs, settled from "+(B?"the cash box (cash, cheques written to Habib, drawer tips — this period's and whatever carried in)":"cash collected and any cheque written to them directly")+". That money never passed through the business account, so there is no transfer and no tax reserve on this part.",s.cash)).join("")
+    + (P.cashExtra>0.004?mv("cash-extra","cash","Extra cash taken beyond work pay",
+      "You took more out of the box than the "+money(P.ownerPay)+" work pay this period. The extra isn't work pay: count it toward your share of the profit (Distribution of net on the Pay period screen).",P.cashExtra):"");
+  /* A period on the cash-box rule never deposits: what's left stays in the box. */
+  const leftNote=!B?(P.cashLeft>0.004?mv("deposit","cash","Deposit the remaining cash",
+        "Cash left after paying owners. Put it in the business account so the books match the bank.",P.cashLeft):"")
+    :(B.carryOut>0.004?`<p class="hint">${P.ownerPay>0.004?"Leave":"You two didn't work this period, so nothing comes out. Leave"}
+        <b>${money(B.carryOut)}</b> in the cash box. Don't deposit it: it carries into ${esc(nextTxt)}.</p>`:"");
+  const boxCard=B?`<div class="card"><h2>Cash box</h2>
+      <p class="sub">Cash only goes to paying Habib and Ryan for their work. Whatever you don't take stays in the box and
+        carries into the next pay period. It doesn't get deposited.</p>
+      <div class="qbrow"><span>Carried in${prevP?" from "+esc(prevP.short):""}${B.carrySet?' <span class="pill warn">counted</span> <span class="hint">ledger had '+money(B.carryCalc)+'</span>':""}</span><span>${money(B.carryIn)}</span></div>
+      <div class="qbrow"><span>Collected this period <span class="hint">cash, cheques to Habib, drawer tips</span></span><span>${money(B.cashIn)}</span></div>
+      <div class="qbrow tot"><span>In the box</span><span>${money(B.inBox)}</span></div>
+      <div class="qbrow"><span>Taken out to pay you two ${B.tookSet?'<span class="pill warn">you set this</span>':'<span class="hint">your work pay, up to what is in the box</span>'}</span><span>${money(-B.took)}</span></div>
+      <div class="qbrow tot"><span>Stays in the box for ${esc(nextTxt)}</span><span>${money(B.carryOut)}</span></div>
+      ${B.over?`<p class="hint" style="color:var(--warn);margin-top:.45rem">You typed more than the box holds, so it counts as everything in the box. If there really was more, fix "Carried in".</p>`:""}
+      <div class="grid" style="margin-top:.7rem">
+        <div class="f"><label for="boxCarry">Carried in, counted</label>
+          <input id="boxCarry" type="number" step="0.01" min="0" inputmode="decimal" placeholder="${money(B.carryCalc)} ledger" value="${B.carrySet?B.carryIn.toFixed(2):""}"></div>
+        <div class="f"><label for="boxTook">Taken out this period</label>
+          <input id="boxTook" type="number" step="0.01" min="0" inputmode="decimal" placeholder="${money(B.auto)} auto" value="${B.tookSet?setAmt(S.cashBox.took[CUR]).toFixed(2):""}"></div>
+      </div>
+      <div class="bar"><button class="sm" id="boxEmpty">We emptied the box</button>
+        ${(B.carrySet||B.tookSet)?'<button class="sm" id="boxAuto">Back to automatic</button>':""}</div>
+      <p class="hint">Leave both boxes blank and the ledger keeps the count itself. Type a number only when the real box is
+        different, and it carries forward from there.</p>
+    </div>`:"";
   const transferRows=P.share.filter(s=>s.transfer>0.004)
     .map(s=>mv("xfer-"+s.name,"bank","Transfer to "+esc(s.name),
       "The rest of their "+money(s.earned)+" work pay, after what they already hold. This part leaves the business account, which is what the income tax reserve is calculated on.",s.transfer)).join("");
   $("#v-moves").innerHTML=`
     <div class="kpis">
-      ${kpi("In hand",money0(t.cashIn),"cash, cheques to you, drawer tips; deposits excluded","cash")}
+      ${B?kpi("Cash box",money0(B.inBox),money0(B.carryIn)+" carried in + "+money0(t.cashIn)+" collected","cash")
+        :kpi("In hand",money0(t.cashIn),"cash, cheques to you, drawer tips; deposits excluded","cash")}
       ${t.deposits?kpi("Online deposits",money0(t.deposits),"already in the bank via Stripe","cash"):""}
       ${kpi("Owner work pay",money0(P.ownerPay),"Habib + Ryan")}
       ${kpi("Covered by cash",money0(P.cashToOwners),P.ownerPay?pct(P.cashToOwners/P.ownerPay)+" of owner pay":"","cash")}
-      ${kpi("Bank transfer needed",money0(P.ownerTransfer),P.ownerTransfer?"after cash":"cash covered it all",P.ownerTransfer?"warn":"pos")}
+      ${kpi("Bank transfer needed",money0(P.ownerTransfer),P.ownerTransfer?"after cash":(P.ownerPay?"cash covered it all":"nobody to pay"),P.ownerTransfer?"warn":"pos")}
+      ${B?kpi("Stays in the box",money0(B.carryOut),"carries into "+nextTxt,"cash"):""}
       ${kpi("Kansas sales",money0(t.ksSales),pct(rs.ksSalesTax)+" goes to savings")}
       ${kpi("Total to savings",money0(P.toSavings),"income + sales tax","pos")}
     </div>
+    ${boxCard}
     <div class="card">
       <h2>Do these, in this order</h2>
       <p class="sub">Tick them off as you go. This resets per pay period.</p>
-      ${cashRows?`<div class="grouplbl">1 · Pay owners from money already in hand</div>${cashRows}`:""}
-      ${P.cashLeft>0.004?mv("deposit","cash","Deposit the remaining cash",
-        "Cash left after paying owners. Put it in the business account so the books match the bank.",P.cashLeft):""}
-      ${!cashRows&&P.cashLeft<=0.004?`<p class="hint">No cash collected this period — everything goes by transfer.</p>`:""}
+      ${cashRows?`<div class="grouplbl">1 · Pay owners from ${B?"the cash box":"money already in hand"}</div>${cashRows}`
+        :(B&&B.carryOut>0.004?`<div class="grouplbl">1 · Cash box</div>`:"")}
+      ${leftNote}
+      ${!cashRows&&P.cashLeft<=0.004?`<p class="hint">${B?"The cash box is empty":"No cash collected this period"} — everything goes by transfer.</p>`:""}
       ${transferRows?`<div class="grouplbl">2 · Bank transfers for the rest of owner pay</div>${transferRows}`:
         `<div class="grouplbl">2 · Bank transfers</div><p class="hint">None needed — cash covered all of the owner work pay.</p>`}
       <div class="grouplbl">3 · Move to savings</div>
@@ -1180,10 +1261,25 @@ function renderMoves(){
   $$("[data-mv]").forEach(b=>b.addEventListener("click",()=>{
     const m=S.moves[CUR]||(S.moves[CUR]={}); m[b.dataset.mv]=!m[b.dataset.mv]; save(); renderMoves();}));
   $("#resetMoves").addEventListener("click",()=>{S.moves[CUR]={};save();renderMoves();});
+  /* cash box corrections: blank = the ledger's own figure */
+  const boxSet=(k,v)=>{ const cb=S.cashBox||(S.cashBox={start:"PP23",carry:{},took:{}}), m=cb[k]||(cb[k]={});
+    if(v===null) delete m[CUR]; else m[CUR]=v; save(); renderAll(); };
+  const bc=$("#boxCarry"), bt=$("#boxTook"), be=$("#boxEmpty"), ba=$("#boxAuto");
+  if(bc) bc.addEventListener("change",()=>{ const v=bc.value.trim()===""?null:setAmt(bc.value);
+    boxSet("carry",v); toast(v===null?"Carried in is back to the ledger's figure.":"Carried in set to "+money(v)+" for "+p.short+"."); });
+  if(bt) bt.addEventListener("change",()=>{ const v=bt.value.trim()===""?null:setAmt(bt.value);
+    boxSet("took",v); toast(v===null?"Taken out is automatic again.":"Taken out set to "+money(v)+" for "+p.short+"."); });
+  if(be) be.addEventListener("click",()=>{ boxSet("took",B.inBox);
+    toast("Box emptied: "+money(B.inBox)+" taken out, nothing carries into "+nextTxt+"."); });
+  if(ba) ba.addEventListener("click",()=>{ const cb=S.cashBox; delete cb.carry[CUR]; delete cb.took[CUR];
+    save(); renderAll(); toast("Back to automatic for "+p.short+"."); });
   $("#copyMoves").addEventListener("click",()=>{
     const L=[p.label+" — money moves",""];
+    if(B) L.push("Cash box: "+money(B.inBox)+"  ("+money(B.carryIn)+" carried in + "+money(B.cashIn)+" collected)");
     P.share.forEach(s=>{ if(s.cash>0.004) L.push("Cash to "+s.name+": "+money(s.cash)); });
-    if(P.cashLeft>0.004) L.push("Deposit remaining cash: "+money(P.cashLeft));
+    if(P.cashExtra>0.004) L.push("Extra cash taken beyond work pay: "+money(P.cashExtra));
+    if(B) L.push("Left in the cash box for "+nextTxt+": "+money(B.carryOut));
+    else if(P.cashLeft>0.004) L.push("Deposit remaining cash: "+money(P.cashLeft));
     P.share.forEach(s=>{ if(s.transfer>0.004) L.push("Transfer to "+s.name+": "+money(s.transfer)); });
     L.push("Savings — income tax: "+money(P.incomeTaxSave));
     L.push("Savings — Kansas sales tax: "+money(P.ksSave));
@@ -2639,7 +2735,7 @@ function loadSample(){
 
 /* ---- boot ---- */
 function renderAll(){
-  grossMemo={};
+  grossMemo={}; cashMemo=null;
   fillPeriods();
   ({period:renderPeriod,moves:renderMoves,payroll:renderPayroll,incent:renderIncent,jobs:renderJobs,
     spend:renderSpend,months:renderMonths,year:renderYear,setup:renderSetup})[VIEW]();
