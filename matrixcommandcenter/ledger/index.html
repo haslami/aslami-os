@@ -257,7 +257,7 @@ const LEGACY=Object.fromEntries(Object.entries(HISTORY).map(([k,v])=>[k,v.gross]
 
 /* ---------------- state ---------------- */
 function blank(){return{
-  v:18, savedAt:0,
+  v:19, savedAt:0,
   settings:{
     rates:{owner:.35,team:.225,junior:.20,soloBonus:.15,tax:.0765,minWage:15,
            futa:.006,futaBase:7000,suta:.02376,sutaBase:9000},
@@ -274,7 +274,7 @@ function blank(){return{
            {name:"Christian",role:"Technician",active:false},
            {name:"Hayden",role:"Technician",active:false}],
     services:["Basic","Standard","Premium","Deluxe","Exterior Only","Ceramic Coating","Add-on","Cancellation Fee","Other"],
-    methods:["Card (MO)","Card (KS)","Cash","Venmo","Check (written to bus.)","Check (written to Habib)","Check","Zelle","Stripe (online)","Other"],
+    methods:["Card (MO)","Card (KS)","Cash","Venmo","Check (written to bus.)","Check (written to Habib)","Check","Zelle","Stripe (online)","Gift card","Other"],
     depositAmount:50,   /* standard online booking deposit, taken on Stripe */
     cashMethods:["Cash","Check (written to Habib)"],
     ksMethods:["Card (KS)"],
@@ -393,6 +393,12 @@ function migrate_(st){
   try{ if((st.v||0)<18){
     if(!st.cashBox) st.cashBox={start:"PP23",carry:{},took:{}};
     st.v=18; } }catch(e){}
+  /* v19: gift cards (9 Dec 2026). The Job Form now offers Gift card as a payment
+     type, plus "paid two ways" questions; see isGiftM() and parseImport(). */
+  try{ if((st.v||0)<19){
+    var M19=st.settings.methods||(st.settings.methods=[]);
+    if(M19.indexOf("Gift card")<0){ var o19=M19.indexOf("Other"); M19.splice(o19<0?M19.length:o19,0,"Gift card"); }
+    st.v=19; } }catch(e){}
   /* belt and braces: a rate or setting must never be undefined, whatever the
      version says, because an undefined rate pays somebody the wrong amount. */
   try{ if(st.settings.rates.soloBonus===undefined) st.settings.rates.soloBonus=0.15; }catch(e){}
@@ -744,10 +750,15 @@ const pay2Amt=j=>(j.pay2&&j.pay2.m&&j.pay2.m!==j.payment)?Math.max(0,num(j.pay2.
 const mainAmt=j=>Math.max(0,num(j.price)-num(j.deposit)-pay2Amt(j));
 /* Cash that reached the business from this job's price (tips are separate). */
 const cashPart=j=>(isCashM(j.payment)?mainAmt(j):0)+(isCashM((j.pay2||{}).m)?pay2Amt(j):0);
+/* A gift card was paid for when it was bought, so redeeming one brings no new
+   money in: it is neither cash in hand nor a Kansas card swipe. */
+const isGiftM=m=>/gift/i.test(String(m||""));
 /* The job's Kansas sales base: the whole price on a Kansas job, deposit included,
-   less any slice paid another way that isn't Kansas. */
+   less any slice paid another way that isn't Kansas. A gift card slice is like
+   the deposit — prepaid — so on a Kansas job it stays in the Kansas base. */
 const ksPart=j=>{const p2=pay2Amt(j);
   if(!p2) return isKSM(j.payment)?num(j.price):0;
+  if((isKSM(j.payment)&&isGiftM(j.pay2.m))||(isGiftM(j.payment)&&isKSM(j.pay2.m))) return num(j.price);
   return (isKSM(j.payment)?num(j.price)-p2:0)+(isKSM(j.pay2.m)?p2:0);};
 const parseTipHow=v=>{v=String(v==null?"":v).trim();
   if(/drawer/i.test(v)) return "drawer";              // first: "couldn't split it" also says split
@@ -1962,7 +1973,10 @@ function parseImport(txt){
     iPay=find("payment type","payment"), iT1=find("tech 1"), iT2=find("tech 2"), iT3=find("tech 3"),
     iTipCash=find("how was the tip paid?","how was the tip paid","cash tip split?","cash tip split","tip split in cash","cash tip"),
     iDep=find("online deposit","deposit","stripe deposit","deposit paid"),
-    iHrs=find("hours","hours duration"), iNotes=find("notes");
+    iHrs=find("hours","hours duration"), iNotes=find("notes"),
+    /* Paid two ways (Job Form, 9 Dec 2026): "Split Amount" is what went on the
+       Payment Type, "Rest Paid With" is how the rest of the balance was paid. */
+    iSplitA=find("split amount"), iSplitR=find("rest paid with");
   const out=[],warn=[];
   if(iRev<0&&iPkg<0&&iTicket>-1) warn.push("No JOB REVENUE or Package $ column — using Ticket Total minus Tip.");
   if(iHrs<0) warn.push("No Hours column — hours will be blank and the wage floor can't be checked.");
@@ -1974,7 +1988,7 @@ function parseImport(txt){
     if(iRev>-1) price=num(row[iRev]);
     else if(iPkg>-1) price=num(row[iPkg])+(iUpch>-1?num(row[iUpch]):0)+(iUps>-1?num(row[iUps]):0);
     else if(iTicket>-1) price=num(row[iTicket])-tip; else price=0;
-    out.push({id:uid(),date,customer:(iCust>-1?row[iCust]:"")||"—",service:(iSvc>-1?row[iSvc]:"")||"Other",
+    const job={id:uid(),date,customer:(iCust>-1?row[iCust]:"")||"—",service:(iSvc>-1?row[iSvc]:"")||"Other",
       price:r2(price),tip:r2(tip),
       /* "How was the tip paid?" (or the old "Cash tip split?" Yes/No). Split = the
          crew already has it, so keep it out of the pay run; drawer = cash the
@@ -1990,7 +2004,20 @@ function parseImport(txt){
         return r2(num(raw)); })(),
       payment:(iPay>-1?String(row[iPay]).trim():"")||"Other",status:"Completed",
       techs:[iT1>-1?row[iT1]:"",iT2>-1?row[iT2]:"",iT3>-1?row[iT3]:""].map(x=>String(x||"").trim()).filter(Boolean),
-      adj:[0,0,0],hours:iHrs>-1?num(row[iHrs]):0,notes:(iNotes>-1?row[iNotes]:"")||""});
+      adj:[0,0,0],hours:iHrs>-1?num(row[iHrs]):0,notes:(iNotes>-1?row[iNotes]:"")||""};
+    /* The ledger's own model: j.payment covers whatever is left of the balance,
+       j.pay2 = {m, a} is the fixed slice. So the form's Payment Type + amount
+       becomes the slice, and "Rest Paid With" becomes the main payment. */
+    const sA=iSplitA>-1?r2(num(row[iSplitA])):0, sR=iSplitR>-1?String(row[iSplitR]||"").trim():"";
+    const who="Row "+(r+1)+" ("+job.customer+")", bal=r2(job.price-job.deposit);
+    if(sR&&sR!==job.payment){
+      if(sA>0&&sA<bal){ job.pay2={m:job.payment,a:sA}; job.payment=sR; }
+      else if(sA>=bal&&sA>0) warn.push(who+": "+money(sA)+" on "+job.payment+" covers the whole "+money(bal)+" balance, so nothing was left for "+sR+". Imported as all "+job.payment+".");
+      else warn.push(who+": says the rest was paid with "+sR+" but has no amount for "+job.payment+". Imported as all "+job.payment+" — delete it and add it by hand if that's wrong.");
+    } else if(sA>0&&sA<bal&&!sR){
+      warn.push(who+": "+money(sA)+" on "+job.payment+" is less than the "+money(bal)+" balance, but it doesn't say how the rest was paid. Imported as all "+job.payment+".");
+    }
+    out.push(job);
   }
   return {jobs:out,warn};
 }
@@ -2001,11 +2028,12 @@ function previewImport(){
   const seen=new Set(S.jobs.map(j=>j.date+"|"+String(j.customer).toLowerCase()+"|"+r2(num(j.price))));
   const methods=new Set(S.settings.methods);
   res.jobs.forEach(j=>{ j._dup=seen.has(j.date+"|"+String(j.customer).toLowerCase()+"|"+r2(num(j.price)));
-    j._unknown=j.techs.filter(t=>!known.has(t)); j._badPay=j.payment&&!methods.has(j.payment);
+    j._unknown=j.techs.filter(t=>!known.has(t));
+    j._badPay=(j.payment&&!methods.has(j.payment))||(j.pay2&&!methods.has(j.pay2.m));
     j._period=(periodOf(j.date)||{}).id||null; });
   PENDING=res.jobs;
   const dups=res.jobs.filter(j=>j._dup).length, unk=[...new Set(res.jobs.flatMap(j=>j._unknown))];
-  const badPay=[...new Set(res.jobs.filter(j=>j._badPay).map(j=>j.payment))];
+  const badPay=[...new Set(res.jobs.filter(j=>j._badPay).flatMap(j=>[j.payment].concat(j.pay2?[j.pay2.m]:[])).filter(m=>!methods.has(m)))];
   const noP=res.jobs.filter(j=>!j._period).length;
   box.innerHTML=`<div class="bar" style="margin-top:.8rem">
       <span class="pill pos">${res.jobs.length} rows</span>
@@ -2018,7 +2046,7 @@ function previewImport(){
       <thead><tr><th></th><th>Date</th><th>Customer</th><th class="n">Price</th><th class="n">Tip</th><th>Pay</th><th>Crew</th><th class="n">Hrs</th></tr></thead>
       <tbody>${res.jobs.map((j,i)=>`<tr><td><input type="checkbox" data-imp="${i}" ${j._dup?"":"checked"}></td>
         <td>${esc(fmtD(j.date))}</td><td>${esc(j.customer)}</td><td class="n">${money0(j.price)}</td>
-        <td class="n">${j.tip?money0(j.tip):"—"}</td><td>${esc(j.payment)}</td>
+        <td class="n">${j.tip?money0(j.tip):"—"}</td><td>${j.pay2?esc(j.pay2.m)+" "+money0(j.pay2.a)+" + "+esc(j.payment)+" "+money0(mainAmt(j)):esc(j.payment)}</td>
         <td>${esc(j.techs.join(" + "))||"—"}${j._unknown.length?' <span class="pill neg">?</span>':""}</td>
         <td class="n">${j.hours||"—"}</td></tr>`).join("")}</tbody></table></div>
     <div class="bar"><button class="pri" id="confirmImport">Import ticked rows</button>
