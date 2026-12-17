@@ -56,6 +56,23 @@ var TILES = [
   { label: "Handbook",          note: "Rules and how we work",     icon: "shield",
     url: "https://claude.ai/artifact/JvgQWCj9d8CxxXhVqnBQKS" }
 ];
+
+/* SCHEDULE TAB — who works which day. Repeats every week.
+   An empty list [] means nobody works that day.
+   Days off and "days a week" are worked out from this list, so this is
+   the only place to change them. */
+var SCHEDULE = {
+  Mon: ["Mikey", "Kaleb"],
+  Tue: ["Ian",   "Kaleb"],
+  Wed: ["Mikey", "Ian"],
+  Thu: ["Mikey", "Kaleb"],
+  Fri: ["Ian",   "Kaleb"],
+  Sat: ["Mikey", "Ian"],
+  Sun: []
+};
+
+/* Backup: who covers that day if someone on it can't make it. */
+var BACKUP = { Sat: "Kaleb" };
 /* ========================= END EDIT ========================= */
 </script>
 
@@ -116,6 +133,80 @@ var TILES = [
   .sheet small{color:#8aa395;font-size:13px}
 
   @media(min-width:520px){ main{grid-template-columns:1fr 1fr 1fr} }
+
+  /* ---------- tabs ---------- */
+  .tabs{
+    display:flex;gap:4px;width:calc(100% - 32px);max-width:528px;margin:0 auto 16px;padding:4px;
+    background:#0d1512;border:1px solid rgba(212,175,55,.16);border-radius:14px;
+  }
+  .tabs button{
+    flex:1;font:inherit;font-size:14.5px;font-weight:650;letter-spacing:.2px;color:#8aa395;
+    background:none;border:0;border-radius:10px;padding:10px 0;cursor:pointer;
+    -webkit-appearance:none;appearance:none;
+  }
+  .tabs button[aria-selected="true"]{background:#14231b;color:#e8f3ec;box-shadow:inset 0 0 0 1px rgba(31,197,106,.45)}
+  section[hidden]{display:none}
+
+  :focus-visible{outline:2px solid #1fc56a;outline-offset:2px}
+
+  /* ---------- schedule ---------- */
+  .sched{max-width:560px;margin:0 auto;padding:0 16px;display:flex;flex-direction:column;gap:14px}
+  .sched h2{font-size:12px;font-weight:700;color:#8aa395;letter-spacing:.8px;text-transform:uppercase}
+  .bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px}
+
+  .panel{background:#0d1512;border:1px solid rgba(212,175,55,.16);border-radius:16px;padding:17px 17px 16px}
+  .eyebrow{font-size:12px;font-weight:700;color:#1fc56a;letter-spacing:.7px;text-transform:uppercase}
+  .big{font-size:27px;font-weight:700;line-height:1.15;letter-spacing:-.2px;margin-top:7px}
+  .big2{font-size:19px;font-weight:700;line-height:1.25;margin-top:6px}
+  .sub{font-size:13.5px;color:#8aa395;line-height:1.45;margin-top:8px}
+  .sub b{color:#e8f3ec;font-weight:600}
+  .me{color:#1fc56a}
+  .today-card{border-color:rgba(31,197,106,.5)}
+  .rule{border-top:1px solid rgba(212,175,55,.12);margin-top:13px;padding-top:12px;display:grid;gap:6px}
+  .rule p{font-size:13.5px;color:#c9d8cf;line-height:1.4}
+  .rule p span{display:inline-block;min-width:44px;color:#8aa395}
+
+  .who{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .who > span{flex-basis:100%;font-size:12.5px;color:#8aa395}
+  .chip{
+    font:inherit;font-size:13.5px;font-weight:600;color:#c9d8cf;cursor:pointer;
+    background:#0d1512;border:1px solid rgba(212,175,55,.22);border-radius:999px;padding:8px 15px;
+    -webkit-appearance:none;appearance:none;
+  }
+  .chip[aria-pressed="true"]{border-color:#1fc56a;color:#1fc56a;background:#0f1c16}
+
+  .seg{display:flex;gap:2px;padding:3px;background:#0d1512;border:1px solid rgba(212,175,55,.16);border-radius:10px}
+  .seg button{font:inherit;font-size:12.5px;font-weight:600;color:#8aa395;background:none;border:0;border-radius:7px;padding:6px 10px;cursor:pointer}
+  .seg button[aria-pressed="true"]{background:#14231b;color:#e8f3ec}
+
+  .week{list-style:none;display:flex;flex-direction:column;gap:8px}
+  .day{
+    display:grid;grid-template-columns:54px 1fr auto;align-items:center;gap:12px;
+    background:#0d1512;border:1px solid rgba(212,175,55,.12);border-radius:14px;padding:12px 14px;
+  }
+  .day .d b{display:block;font-size:15px;font-weight:700}
+  .day .d span{display:block;font-size:12px;color:#8aa395;margin-top:2px;font-variant-numeric:tabular-nums}
+  .day .names{font-size:15.5px;font-weight:600;line-height:1.3}
+  .day .names small{display:block;font-size:12px;font-weight:500;color:#8aa395;margin-top:3px}
+  .day .tag{font-size:10.5px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;
+            padding:4px 8px;border-radius:999px;background:#13261c;color:#1fc56a;white-space:nowrap}
+  .day .tag.muted{background:none;color:#6b8073;padding-right:0}
+  .day.is-today{border-color:rgba(31,197,106,.6);background:#0f1914}
+  .day.mine{border-color:rgba(31,197,106,.32)}
+  .day.closed .names{color:#6b8073;font-weight:500}
+  .day.past,.day.away{opacity:.5}
+
+  .offs{display:flex;flex-direction:column}
+  .offs .row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:11px 0;
+             border-bottom:1px solid rgba(212,175,55,.1);font-size:15px}
+  .offs .row:last-child{border-bottom:0}
+  .offs .row b{font-weight:650}
+  .offs .row span{color:#c9d8cf}
+  .offs .row.all span,.offs .row.all b{color:#8aa395;font-weight:500}
+  .note{font-size:13.5px;color:#8aa395;line-height:1.5;padding:0 2px}
+  .note b{color:#e8f3ec;font-weight:600}
+
+  @media (prefers-reduced-motion: reduce){ .tile{transition:none} .tile:active{transform:none} }
 </style>
 </head>
 <body>
@@ -128,9 +219,36 @@ var TILES = [
   </div>
 </header>
 
-<main id="grid"></main>
+<nav class="tabs" role="tablist" aria-label="Crew page">
+  <button type="button" role="tab" id="tab-links" aria-controls="links" aria-selected="true">Links</button>
+  <button type="button" role="tab" id="tab-schedule" aria-controls="schedule" aria-selected="false" tabindex="-1">Schedule</button>
+</nav>
 
-<footer>Gold tiles show a QR code — hold the phone up for the customer to scan.</footer>
+<section id="links" role="tabpanel" aria-labelledby="tab-links">
+  <main id="grid"></main>
+  <footer>Gold tiles show a QR code — hold the phone up for the customer to scan.</footer>
+</section>
+
+<section id="schedule" role="tabpanel" aria-labelledby="tab-schedule" hidden>
+  <div class="sched">
+    <div class="panel today-card" id="today"></div>
+    <div class="who" id="who" role="group" aria-label="Show one person's days"></div>
+    <div class="panel" id="mine" hidden></div>
+
+    <div class="bar">
+      <h2 id="weekTitle">This week</h2>
+      <div class="seg" id="weekSeg" role="group" aria-label="Which week">
+        <button type="button" data-wk="0">This week</button>
+        <button type="button" data-wk="1">Next week</button>
+      </div>
+    </div>
+    <ol class="week" id="week"></ol>
+
+    <div class="bar"><h2>Days off</h2></div>
+    <div class="panel offs" id="offs"></div>
+    <p class="note" id="rules"></p>
+  </div>
+</section>
 
 <div class="sheet" id="sheet" hidden>
   <div class="card" id="qrcard"></div>
@@ -219,6 +337,198 @@ TILES.forEach(function(t){
 });
 
 sheet.onclick = function(){ sheet.hidden = true; };
+
+/* ---------------- Schedule tab ---------------- */
+var DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+var LONG = { Mon:'Monday', Tue:'Tuesday', Wed:'Wednesday', Thu:'Thursday', Fri:'Friday', Sat:'Saturday', Sun:'Sunday' };
+var ME_KEY = 'matrixCrewMe';
+
+function on(day){ return SCHEDULE[day] || []; }
+
+// Everyone on the schedule, in the order they first show up.
+var CREW = [];
+DAYS.forEach(function(d){
+  on(d).forEach(function(n){ if (CREW.indexOf(n) < 0) CREW.push(n); });
+});
+// Days nobody works (Sunday).
+var CLOSED = DAYS.filter(function(d){ return !on(d).length; });
+
+function worksOn(name){ return DAYS.filter(function(d){ return on(d).indexOf(name) >= 0; }); }
+function offOn(name){
+  var w = worksOn(name);
+  return DAYS.filter(function(d){ return w.indexOf(d) < 0 && CLOSED.indexOf(d) < 0; });
+}
+
+// "a", "a & b", "a, b & c"
+function joinWords(list){
+  if (list.length < 2) return list.join('');
+  return list.slice(0, -1).join(', ') + ' & ' + list[list.length - 1];
+}
+function crewHtml(names, me){
+  return joinWords(names.map(function(n){
+    return n === me ? '<span class="me">' + esc(n) + '</span>' : esc(n);
+  }));
+}
+
+// Today's date in Kansas City time, as a plain calendar day (UTC midnight).
+function today(){
+  var now = new Date(), y, m, d;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone:'America/Chicago', year:'numeric', month:'numeric', day:'numeric' })
+      .formatToParts(now).forEach(function(p){
+        if (p.type === 'year') y = +p.value;
+        if (p.type === 'month') m = +p.value;
+        if (p.type === 'day') d = +p.value;
+      });
+  } catch (e) {}
+  if (!y) { y = now.getFullYear(); m = now.getMonth() + 1; d = now.getDate(); }
+  return new Date(Date.UTC(y, m - 1, d));
+}
+function addDays(dt, n){ return new Date(dt.getTime() + n * 864e5); }
+function dayOf(dt){ return DAYS[(dt.getUTCDay() + 6) % 7]; }
+function shortDate(dt){ return dt.toLocaleDateString('en-US', { month:'short', day:'numeric', timeZone:'UTC' }); }
+
+var me = '';
+try { me = localStorage.getItem(ME_KEY) || ''; } catch (e) {}
+if (CREW.indexOf(me) < 0) me = '';
+var weekPick = null;   // null = automatic (next week on a Sunday off-day)
+
+function renderSchedule(){
+  var t = today(), tk = dayOf(t);
+  var tm = addDays(t, 1), tmk = dayOf(tm);
+
+  // Today
+  var crewToday = on(tk);
+  document.getElementById('today').innerHTML =
+    '<p class="eyebrow">Today · ' + LONG[tk] + ', ' + shortDate(t) + '</p>' +
+    '<p class="big">' + (crewToday.length ? crewHtml(crewToday, me) : 'Day off — no crew') + '</p>' +
+    (crewToday.length && BACKUP[tk] ? '<p class="sub">Backup: <b>' + esc(BACKUP[tk]) + '</b></p>' : '') +
+    '<p class="sub">Tomorrow, ' + LONG[tmk] + ': <b>' +
+      (on(tmk).length ? crewHtml(on(tmk), '') : 'Off') + '</b></p>';
+
+  // Name buttons
+  var who = document.getElementById('who');
+  who.innerHTML = '<span>Show my days</span>' +
+    ['Everyone'].concat(CREW).map(function(n){
+      var val = n === 'Everyone' ? '' : n;
+      return '<button type="button" class="chip" data-me="' + esc(val) + '" aria-pressed="' + (val === me) + '">' + esc(n) + '</button>';
+    }).join('');
+
+  // One person's summary
+  var mine = document.getElementById('mine');
+  if (me) {
+    var works = worksOn(me), off = offOn(me), next = '', partners = [];
+    for (var i = 0; i < 14; i++) {
+      var dt = addDays(t, i), k = dayOf(dt);
+      if (works.indexOf(k) >= 0) {
+        next = i === 0 ? 'Today' : i === 1 ? 'Tomorrow, ' + LONG[k] : LONG[k] + ', ' + shortDate(dt);
+        partners = on(k).filter(function(n){ return n !== me; });
+        break;
+      }
+    }
+    var backups = DAYS.filter(function(d){ return BACKUP[d] === me; }).map(function(d){
+      return 'Backup on ' + LONG[d] + 's if ' + joinWords(on(d)).replace(' & ', ' or ') + ' can’t make it';
+    });
+    mine.innerHTML =
+      '<p class="eyebrow">' + esc(me) + '’s next day</p>' +
+      '<p class="big2">' + (next ? esc(next) : 'Not on the schedule') + '</p>' +
+      (next ? '<p class="sub">' + (partners.length ? 'With <b>' + esc(joinWords(partners)) + '</b>' : 'Solo') + '</p>' : '') +
+      '<div class="rule">' +
+        '<p><span>Works</span>' + esc(joinWords(works)) + ' · ' + works.length + ' days a week</p>' +
+        '<p><span>Off</span>' + esc(off.length ? joinWords(off) : 'None') + '</p>' +
+        backups.map(function(b){ return '<p><span>Also</span>' + esc(b) + '</p>'; }).join('') +
+      '</div>';
+    mine.hidden = false;
+  } else {
+    mine.hidden = true;
+    mine.innerHTML = '';
+  }
+
+  // The week
+  var wk = weekPick !== null ? weekPick : (CLOSED.indexOf(tk) >= 0 && tk === 'Sun' ? 1 : 0);
+  Array.prototype.forEach.call(document.querySelectorAll('#weekSeg button'), function(b){
+    b.setAttribute('aria-pressed', String(+b.getAttribute('data-wk') === wk));
+  });
+  var monday = addDays(t, -((t.getUTCDay() + 6) % 7) + 7 * wk);
+  document.getElementById('weekTitle').textContent = 'Week of ' + shortDate(monday);
+  document.getElementById('week').innerHTML = DAYS.map(function(k, i){
+    var dt = addDays(monday, i), crew = on(k);
+    var isToday = dt.getTime() === t.getTime();
+    var working = me && crew.indexOf(me) >= 0;
+    var cls = 'day' + (isToday ? ' is-today' : '') + (dt < t ? ' past' : '') +
+              (crew.length ? '' : ' closed') + (me && crew.length ? (working ? ' mine' : ' away') : '');
+    var tag = isToday ? '<span class="tag">Today</span>'
+            : (me && crew.length && !working) ? '<span class="tag muted">' + esc(me) + ' off</span>' : '<span></span>';
+    return '<li class="' + cls + '">' +
+      '<div class="d"><b>' + k + '</b><span>' + shortDate(dt) + '</span></div>' +
+      '<div class="names">' + (crew.length ? crewHtml(crew, me) : 'Off — everyone') +
+        (crew.length && BACKUP[k] ? '<small>Backup: ' + esc(BACKUP[k]) + '</small>' : '') + '</div>' +
+      tag + '</li>';
+  }).join('');
+
+  // Days off
+  document.getElementById('offs').innerHTML = CREW.map(function(n){
+    return '<div class="row"><b' + (n === me ? ' class="me"' : '') + '>' + esc(n) + '</b><span>' + esc(joinWords(offOn(n)) || 'None') + '</span></div>';
+  }).join('') + CLOSED.map(function(d){
+    return '<div class="row all"><b>' + LONG[d] + '</b><span>Everyone’s off</span></div>';
+  }).join('');
+
+  // The rules, from the schedule itself
+  var counts = CREW.map(function(n){ return worksOn(n).length; });
+  var same = counts.every(function(c){ return c === counts[0]; });
+  var lines = [];
+  if (CREW.length && same) lines.push('Everyone works <b>' + counts[0] + ' days a week</b>.');
+  DAYS.forEach(function(d){
+    if (BACKUP[d]) lines.push('<b>' + esc(BACKUP[d]) + '</b> is backup for ' + LONG[d] + ' if ' +
+      esc(joinWords(on(d).filter(function(n){ return n !== BACKUP[d]; })).replace(' & ', ' or ')) + ' can’t make it.');
+  });
+  document.getElementById('rules').innerHTML = lines.join(' ');
+}
+
+document.getElementById('who').onclick = function(e){
+  var b = e.target.closest('[data-me]');
+  if (!b) return;
+  me = b.getAttribute('data-me');
+  try { me ? localStorage.setItem(ME_KEY, me) : localStorage.removeItem(ME_KEY); } catch (err) {}
+  renderSchedule();
+};
+document.getElementById('weekSeg').onclick = function(e){
+  var b = e.target.closest('[data-wk]');
+  if (!b) return;
+  weekPick = +b.getAttribute('data-wk');
+  renderSchedule();
+};
+
+/* ---------------- Tabs ---------------- */
+var TABS = ['links', 'schedule'];
+function showTab(name, keepHash){
+  TABS.forEach(function(n){
+    var tab = document.getElementById('tab-' + n);
+    tab.setAttribute('aria-selected', String(n === name));
+    tab.tabIndex = n === name ? 0 : -1;
+    document.getElementById(n).hidden = n !== name;
+  });
+  if (name === 'schedule') renderSchedule();
+  if (!keepHash && history.replaceState) {
+    history.replaceState(null, '', name === 'schedule' ? '#schedule' : location.pathname + location.search);
+  }
+}
+TABS.forEach(function(n, i){
+  var tab = document.getElementById('tab-' + n);
+  tab.onclick = function(){ showTab(n); };
+  tab.onkeydown = function(e){
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    var next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+    showTab(next);
+    document.getElementById('tab-' + next).focus();
+  };
+});
+window.addEventListener('hashchange', function(){ showTab(location.hash === '#schedule' ? 'schedule' : 'links', true); });
+// Phones keep a home-screen app open for days — refresh "today" when it comes back.
+document.addEventListener('visibilitychange', function(){
+  if (!document.hidden && !document.getElementById('schedule').hidden) renderSchedule();
+});
+showTab(location.hash === '#schedule' ? 'schedule' : 'links', true);
 </script>
 
 </body>
