@@ -489,6 +489,7 @@ function ledgerSummary(){
     return {id:p.id, label:p.label, short:p.short, start:isoOf(p.start), end:isoOf(p.end),
       live, basis:live?"ledger":"old book",
       revenue:live?t.revenue:(h?h.gross:0),
+      gen:live?r2(t.revenue+t.tips):(h?h.gross:0),
       opex:live?t.opex:(h?r2(Math.max(0,h.totalExp-hLab)):0),
       net:live?t.net:(h?h.net:0),
       labor:live?t.labor:hLab,
@@ -505,7 +506,7 @@ function ledgerSummary(){
   const liveRows=rows.filter(r=>r.live), oldRows=rows.filter(r=>!r.live);
   const y=roll(rows);
   const year=Object.assign(y,{
-    tips:add(rows,"tips"), cashIn:add(rows,"cashIn"), ksSales:add(rows,"ksSales"),
+    tips:add(rows,"tips"), gen:add(rows,"gen"), cashIn:add(rows,"cashIn"), ksSales:add(rows,"ksSales"),
     ownerPay:add(rows,"ownerPay"), hours:add(rows,"hours"), toSavings:add(rows,"toSavings"),
     laborPct:y.revenue?y.labor/y.revenue:null, netPct:y.revenue?y.net/y.revenue:null,
     /* The two sources do not measure the same thing — old-book revenue includes
@@ -525,7 +526,7 @@ function monthlySeries(rows){
      stray "Dec" bar in front of a 2026 chart. */
   const key=k=>k<"2026-01"?"2026-01":k;
   const m={};
-  const bucket=k=>{ k=key(k); return m[k]||(m[k]={revenue:0,labor:0,opex:0,net:0,jobs:0,tips:0}); };
+  const bucket=k=>{ k=key(k); return m[k]||(m[k]={revenue:0,gen:0,labor:0,opex:0,net:0,jobs:0,tips:0}); };
   const liveIds={}; rows.forEach(r=>{ if(r.live) liveIds[r.id]=1; });
 
   /* Live revenue is exact — every job carries its own date. Remember how each
@@ -535,7 +536,7 @@ function monthlySeries(rows){
   S.jobs.forEach(j=>{ if(j.status!=="Completed") return;
     const p=periodOf(j.date); if(!p||!liveIds[p.id]) return;
     const k=key(String(j.date).slice(0,7)), b=bucket(k);
-    b.revenue+=num(j.price); b.tips+=num(j.tip); b.jobs++;
+    b.revenue+=num(j.price); b.tips+=num(j.tip); b.gen+=num(j.price)+num(j.tip); b.jobs++;
     (split[p.id]||(split[p.id]={}))[k]=(split[p.id][k]||0)+num(j.price); });
 
   const byDay=(r,fn)=>{ const s=toUTC(r.start), e=toUTC(r.end),
@@ -551,14 +552,14 @@ function monthlySeries(rows){
     const tot = sp ? Object.keys(sp).reduce((a,k)=>a+sp[k],0) : 0;
     const put = (k,w)=>{ const b=bucket(k);
       b.labor+=r.labor*w; b.opex+=r.opex*w; b.net+=r.net*w;
-      if(!r.live){ b.revenue+=r.revenue*w; b.jobs+=r.jobs*w; } };
+      if(!r.live){ b.revenue+=r.revenue*w; b.gen+=r.revenue*w; b.jobs+=r.jobs*w; } };
     if(tot>0) Object.keys(sp).forEach(k=>put(k, sp[k]/tot));
     else byDay(r,put);
   });
 
   return Object.keys(m).sort().map(k=>{ const b=m[k];
     return {monthKey:k, month:MN[+k.slice(5,7)-1],
-      revenue:r2(b.revenue), labor:r2(b.labor), opex:r2(b.opex), net:r2(b.net),
+      revenue:r2(b.revenue), gen:r2(b.gen), labor:r2(b.labor), opex:r2(b.opex), net:r2(b.net),
       jobs:Math.round(b.jobs), tips:r2(b.tips),
       netPct: b.revenue ? b.net/b.revenue : null,
       laborPct: b.revenue ? b.labor/b.revenue : null}; });
@@ -1248,6 +1249,17 @@ const kpi=(k,v,s,c)=>`<div class="kpi ${c||""}"><span class="k">${esc(k)}</span>
 const opts=(a,sel)=>a.map(v=>`<option${v===sel?" selected":""}>${esc(v)}</option>`).join("");
 
 /* ---- PERIOD ---- */
+/* MONEY GENERATED - everything customers paid, tips included. Tips are not
+   revenue (they go straight to the crew, so commission is not paid on them),
+   which is why every report shows them separately. This card adds them back
+   for the total money that came in. */
+function genCard(rev,tips,note){
+  return `<div class="card"><h2>Total money generated</h2>
+    <p class="sub">${note}</p>
+    <div class="qbrow"><span>Job revenue</span><span>${money(rev)}</span></div>
+    <div class="qbrow"><span>Tips <span class="hint">all of it reaches the crew</span></span><span>${money(tips)}</span></div>
+    <div class="qbrow tot"><span>Total generated</span><span>${money(r2(rev+tips))}</span></div></div>`;
+}
 function renderPeriod(){
   const P=plan(CUR), t=P.t, p=PERIODS.find(x=>x.id===CUR);
   $("#viewSub").textContent=p.short+(S.submitted[CUR]?"  ·  payroll submitted":"");
@@ -1284,6 +1296,7 @@ function renderPeriod(){
         <p class="hint" style="margin-top:.6rem">Distributions come out of profit — they are not a cost, and they sit on top of the owner work pay above.</p></div>
     </div>
 
+    ${genCard(t.revenue,t.tips,"What customers paid this period, tips included.")}
     <div class="card"><h2>Tips this period</h2>
       <p class="sub">${money(t.tips)} came in as tips${t.revenue?" — "+pct(t.tips/t.revenue)+" of job revenue":""}.
         None of it is yours; all of it reaches the crew. This is here so you can see the size of it and
@@ -1429,6 +1442,7 @@ function renderMoves(){
       ${kpi("Kansas sales",money0(t.ksSales),pct(rs.ksSalesTax)+" goes to savings")}
       ${kpi("Total to savings",money0(P.toSavings),"income + sales tax","pos")}
     </div>
+    ${genCard(t.revenue,t.tips,"What customers paid this period, tips included. Tips go straight to the crew, so none of them is yours.")}
     ${boxCard}
     <div class="card">
       <h2>Do these, in this order</h2>
@@ -2464,6 +2478,7 @@ function renderSpend(){
         (()=>{const b=cats.slice().sort((a,b2)=>num(cur[b2])-num(cur[a]))[0];return b&&num(cur[b])?money0(num(cur[b])):"";})())}
       ${kpi("Net income",money0(t.net),pct(t.netPct)+" margin",t.net<0?"neg":"pos")}
     </div>
+    ${genCard(t.revenue,t.tips,"What customers paid for "+esc(p.short)+", tips included.")}
     <div class="card">
       <h2>Where every dollar went</h2>
       <p class="sub">Top to bottom for ${esc(p.short)}. Each line subtracts from the one above it, so the
@@ -2584,6 +2599,7 @@ function renderMonths(){
       ${kpi("Best month",money0(best.revenue),best.month+" · "+money0(best.net)+" net","pos")}
       ${kpi("Average month",money0(avg),ms.length+" months so far")}
       ${kpi("Year revenue",money0(y.revenue),"all months added up")}
+      ${kpi("Money generated",money0(y.gen),"revenue + tips, all months","pos")}
       ${kpi("Year net",money0(y.net),pct(y.netPct)+" margin",y.net<0?"neg":"pos")}
       ${worst.net<0?kpi("Worst month",money0(worst.net),worst.month+" lost money","neg"):""}
     </div>
@@ -2610,7 +2626,7 @@ function renderMonths(){
 
     <div class="card"><h2>Every month, in full</h2>
       <div class="scroll"><table>
-        <thead><tr><th>Month</th><th class="n">Jobs</th><th class="n">Revenue</th><th class="n">Tips</th>
+        <thead><tr><th>Month</th><th class="n">Jobs</th><th class="n">Revenue</th><th class="n">Tips</th><th class="n">Generated</th>
           <th class="n">Labor</th><th class="n">Labor %</th><th class="n">Spend</th>
           <th class="n">Net</th><th class="n">Margin</th></tr></thead>
         <tbody>${ms.map(m=>`<tr>
@@ -2618,6 +2634,7 @@ function renderMonths(){
           <td class="n">${m.jobs||"—"}</td>
           <td class="n">${money0(m.revenue)}</td>
           <td class="n">${m.tips?money0(m.tips):"—"}</td>
+          <td class="n">${money0(m.gen)}</td>
           <td class="n">${money0(m.labor)}</td>
           <td class="n" style="color:${m.laborPct>0.55?"var(--neg)":m.laborPct>0.5?"var(--warn)":"inherit"}">
             ${m.laborPct!=null?pct(m.laborPct):"—"}</td>
@@ -2625,7 +2642,7 @@ function renderMonths(){
           <td class="n" style="color:${m.net<0?"var(--neg)":"var(--pos)"}"><b>${money0(m.net)}</b></td>
           <td class="n">${m.netPct!=null?pct(m.netPct):"—"}</td></tr>`).join("")}</tbody>
         <tfoot><tr><td>2026</td><td class="n">${y.jobs}</td><td class="n">${money0(y.revenue)}</td>
-          <td class="n">${money0(y.tips)}</td><td class="n">${money0(y.labor)}</td>
+          <td class="n">${money0(y.tips)}</td><td class="n">${money0(y.gen)}</td><td class="n">${money0(y.labor)}</td>
           <td class="n">${pct(y.laborPct)}</td><td class="n">${money0(y.opex)}</td>
           <td class="n"><b>${money0(y.net)}</b></td><td class="n">${pct(y.netPct)}</td></tr></tfoot>
       </table></div>
@@ -2640,10 +2657,10 @@ function renderMonths(){
 
   const c=$("#copyMonths");
   if(c) c.addEventListener("click",()=>{
-    const L=["Month\tJobs\tRevenue\tTips\tLabor\tSpend\tNet\tMargin"]
-      .concat(ms.map(m=>[m.month,m.jobs,m.revenue,m.tips,m.labor,m.opex,m.net,
+    const L=["Month\tJobs\tRevenue\tTips\tGenerated\tLabor\tSpend\tNet\tMargin"]
+      .concat(ms.map(m=>[m.month,m.jobs,m.revenue,m.tips,m.gen,m.labor,m.opex,m.net,
         m.netPct!=null?(m.netPct*100).toFixed(1)+"%":""].join("\t")))
-      .concat(["2026 total\t"+y.jobs+"\t"+y.revenue+"\t"+y.tips+"\t"+y.labor+"\t"+y.opex+"\t"+y.net]);
+      .concat(["2026 total\t"+y.jobs+"\t"+y.revenue+"\t"+y.tips+"\t"+y.gen+"\t"+y.labor+"\t"+y.opex+"\t"+y.net]);
     navigator.clipboard&&navigator.clipboard.writeText(L.join("\n"))
       .then(()=>toast("Copied — paste into a sheet."),()=>toast("Copy blocked."));});
 }
@@ -2681,6 +2698,9 @@ function renderYear(){
   const sub=rs=>rs.reduce((a,r)=>({rev:r2(a.rev+r.xRev),net:r2(a.net+r.xNet),
     op:r2(a.op+r.xOpex),jobs:a.jobs+r.xJobs}),{rev:0,net:0,op:0,jobs:0});
   const sLive=sub(liveRows), sOld=sub(oldRows), mixed=liveRows.length&&oldRows.length;
+  /* Ledger periods: revenue + tips. Old-book periods: their revenue already
+     had tips inside it, so it is counted once, as it stands. */
+  const genLive=r2(liveRows.reduce((a,r)=>a+r.revenue+r.tips,0)), genOld=r2(oldRows.reduce((a,r)=>a+r.xRev,0));
   $("#v-year").innerHTML=`
     <div class="hero"><span class="lbl">Year to date · net income</span>
       <div class="big ${y.net<0?"neg":"pos"}">${money0(y.net)}</div>
@@ -2688,6 +2708,11 @@ function renderYear(){
         <span>labor <b>${money0(y.lab)}</b> (${pct(y.rev?y.lab/y.rev:NaN)})</span>
         <span>spend <b>${money0(y.op)}</b></span><span>margin <b>${pct(y.rev?y.net/y.rev:NaN)}</b></span>
         <span><b>${y.jobs}</b> jobs</span></div></div>
+    <div class="card"><h2>Total money generated</h2>
+      <p class="sub">Everything customers paid this year, tips included.</p>
+      <div class="qbrow"><span>Ledger periods <span class="hint">job revenue + tips</span></span><span>${money(genLive)}</span></div>
+      <div class="qbrow"><span>Old-book periods <span class="hint">tips were already inside their revenue</span></span><span>${money(genOld)}</span></div>
+      <div class="qbrow tot"><span>Total generated, year to date</span><span>${money(r2(genLive+genOld))}</span></div></div>
     ${mixed?`<div class="card" style="border-left:3px solid var(--warn)">
       <h2>This year total mixes two different measures</h2>
       <p class="sub" style="margin-bottom:.6rem">Read the two halves separately — do not treat the
