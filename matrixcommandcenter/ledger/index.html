@@ -184,6 +184,7 @@ svg.chart{display:block;width:100%;height:auto;min-width:520px}
     <button class="nav" data-v="payroll"><i>◉</i>Payroll</button>
     <button class="nav" data-v="incent"><i>★</i>Incentives</button>
     <button class="nav" data-v="jobs"><i>▤</i>Jobs</button>
+    <button class="nav" data-v="gifts"><i>❖</i>Gift cards</button>
     <button class="nav" data-v="spend"><i>◈</i>Spend</button>
     <button class="nav" data-v="months"><i>▦</i>Months</button>
     <button class="nav" data-v="year"><i>◪</i>Year</button>
@@ -202,6 +203,7 @@ svg.chart{display:block;width:100%;height:auto;min-width:520px}
     <section class="view" id="v-payroll" hidden></section>
     <section class="view" id="v-incent" hidden></section>
     <section class="view" id="v-jobs" hidden></section>
+    <section class="view" id="v-gifts" hidden></section>
     <section class="view" id="v-spend" hidden></section>
     <section class="view" id="v-months" hidden></section>
     <section class="view" id="v-year" hidden></section>
@@ -257,7 +259,7 @@ const LEGACY=Object.fromEntries(Object.entries(HISTORY).map(([k,v])=>[k,v.gross]
 
 /* ---------------- state ---------------- */
 function blank(){return{
-  v:19, savedAt:0,
+  v:20, savedAt:0,
   settings:{
     rates:{owner:.35,team:.225,junior:.20,soloBonus:.15,tax:.0765,minWage:15,
            futa:.006,futaBase:7000,suta:.02376,sutaBase:9000},
@@ -282,7 +284,7 @@ function blank(){return{
     merchantRules:{},
     incent:{review:5, memberFirst:.15, memberNext:.05, split:true, onJob:true}
   },
-  jobs:[], spend:{}, moves:{}, submitted:{}, extras:{}, incentives:[], qbTax:{},
+  jobs:[], spend:{}, moves:{}, submitted:{}, extras:{}, incentives:[], giftCards:[], qbTax:{},
   cashBox:{start:"PP23",carry:{},took:{},adj:{}}
 };}
 const KEY="matrix-ledger-v3";
@@ -399,6 +401,10 @@ function migrate_(st){
     var M19=st.settings.methods||(st.settings.methods=[]);
     if(M19.indexOf("Gift card")<0){ var o19=M19.indexOf("Other"); M19.splice(o19<0?M19.length:o19,0,"Gift card"); }
     st.v=19; } }catch(e){}
+  /* v20: gift card SALES (28 Dec 2026). v19 only knew cards being spent; now the
+     sale is recorded too, as money owed until it is used. See giftBook(). */
+  try{ if((st.v||0)<20){ if(!Array.isArray(st.giftCards)) st.giftCards=[]; st.v=20; } }catch(e){}
+  try{ if(!Array.isArray(st.giftCards)) st.giftCards=[]; }catch(e){}
   /* belt and braces: a rate or setting must never be undefined, whatever the
      version says, because an undefined rate pays somebody the wrong amount. */
   try{ if(st.settings.rates.soloBonus===undefined) st.settings.rates.soloBonus=0.15; }catch(e){}
@@ -585,19 +591,22 @@ async function cloudPull(){
   try{
     const { data, error } = await supa.from(SUPA_TABLE)
       .select("data,updated_at").eq("id",SUPA_ROW).maybeSingle();
-    if(error){ cloudFail++; paintSync(); return; }
+    if(error){ cloudFail++; paintSync(); return false; }
     const st = data && data.data && data.data.state;
     if(!st || !st.settings || !Array.isArray(st.jobs)){
       /* Nothing usable up there yet — this device seeds it. */
       if(S.jobs.length||Object.keys(S.spend||{}).length){ cloudDirty=true; scheduleCloud(); }
-      return;
+      return true;
     }
     if(!S.savedAt || st.savedAt>S.savedAt) adoptCloud(st, Date.parse(data.updated_at));
     else if(S.savedAt > (st.savedAt||0)+1000){ cloudAt=Date.parse(data.updated_at)||0; cloudDirty=true; scheduleCloud(); }
     else { cloudAt=Date.parse(data.updated_at)||0; cloudDirty=false; }
-    paintSync();
-  }catch(e){ cloudFail++; paintSync(); }
+    paintSync(); return true;
+  }catch(e){ cloudFail++; paintSync(); return false; }
 }
+/* New gift card sales are only added on top of a copy known to be current. Adding
+   them to an old one would stamp it newest and push it over the real one. */
+async function cloudRefresh(){ if(await cloudPull()) await giftPull(); }
 
 function cloudWatch(){
   if(!supa) return;
@@ -607,7 +616,7 @@ function cloudWatch(){
         if(st && st.settings && Array.isArray(st.jobs) && st.savedAt>(S.savedAt||0))
           adoptCloud(st, Date.parse(pl.new.updated_at)); })
     .subscribe();
-  addEventListener("focus",()=>{ cloudPull(); });
+  addEventListener("focus",()=>{ cloudRefresh(); });
 }
 function paintSync(){ const el=$("#syncbox"); if(!el) return;
   let cloudLine;
@@ -660,7 +669,7 @@ function arm(el, done){
   }
   /* On the hosted copy the cloud is Supabase, and the Command Center reads the
      summary this pushes. */
-  if(supa){ await cloudPull(); cloudWatch(); }
+  if(supa){ await cloudRefresh(); cloudWatch(); }
   paintSync(); })();
 /* auto=true is the background backup: no toast unless something is wrong. */
 async function cloudSave(auto){
@@ -754,6 +763,76 @@ const cashPart=j=>(isCashM(j.payment)?mainAmt(j):0)+(isCashM((j.pay2||{}).m)?pay
 /* A gift card was paid for when it was bought, so redeeming one brings no new
    money in: it is neither cash in hand nor a Kansas card swipe. */
 const isGiftM=m=>/gift/i.test(String(m||""));
+/* How much of a job's price a gift card covered. */
+const giftPart=j=>j.status!=="Completed"?0:
+  isGiftM(j.payment)?r2(mainAmt(j)):isGiftM((j.pay2||{}).m)?r2(pay2Amt(j)):0;
+/* GIFT CARDS SOLD. Selling one brings in money the business still owes back as a
+   detail, so a sale is never revenue. The job it pays for already counts its full
+   price as revenue, and pays commission on it, on the day the work is done;
+   counting the sale too would count the same dollars twice.
+     S.giftCards = [{id,date,amt,buyer,to,how,note,ref}]   ref = came in by itself, see giftPull()
+     j.giftCard  = the id of the card that paid, or "none" for a card the business
+                   never sold (a free bonus card)
+   left = sold - used. A gift card job with no card picked is listed for a tap and
+   does not lower what is owed until somebody says which card it was. */
+const giftCards=()=>S.giftCards||(S.giftCards=[]);
+const soldForCash=c=>S.settings.cashMethods.indexOf(c.how)>-1;
+function giftBook(){
+  const by={}, loose=[];
+  giftCards().forEach(c=>{ by[c.id]={card:c,uses:[],sum:0}; });
+  S.jobs.forEach(j=>{ const a=giftPart(j); if(a<=0) return;
+    const b=j.giftCard&&by[j.giftCard];
+    if(b){ b.uses.push({job:j,amt:a}); b.sum=r2(b.sum+a); }
+    else if(j.giftCard!=="none") loose.push({job:j,amt:a}); });
+  const cards=Object.values(by).map(b=>{ const amt=num(b.card.amt), used=r2(Math.min(amt,b.sum));
+    return {card:b.card,uses:b.uses.sort((x,y)=>x.job.date.localeCompare(y.job.date)),amt,used,
+      left:r2(amt-used),over:r2(Math.max(0,b.sum-amt))}; });
+  const sum=k=>r2(cards.reduce((a,c)=>a+c[k],0));
+  return {cards,loose,sold:sum("amt"),used:sum("used"),left:sum("left")};
+}
+/* Picks the card by itself only when one card with enough left on it was bought
+   by, or for, somebody with this customer's first and last name. */
+function autoLinkGifts(){
+  let n=0;
+  S.jobs.forEach(j=>{ const a=giftPart(j); if(a<=0||j.giftCard||j.giftAsk) return;
+    const hits=giftBook().cards.filter(c=>c.left>=a-0.004&&c.card.date<=j.date
+      &&(strongName(c.card.to,j.customer)||strongName(c.card.buyer,j.customer)));
+    if(hits.length===1){ j.giftCard=hits[0].card.id; n++; } });
+  return n;
+}
+/* What customers actually paid, by the date it came in: a card counts when it is
+   sold and not again when it is used. Revenue stays "work done". */
+const moneyIn=t=>r2(t.revenue-t.giftUsed+t.giftSold);
+/* ONLINE SALES ADD THEMSELVES. GoHighLevel's "Gift Card Sold - Add to Ledger"
+   automation calls netlify/functions/gift-sale.js, which leaves one cloud row per
+   sale, id "gift:…". Each row is added here once. The card's id comes from the row
+   id, so two devices adding the same sale agree on it. A deleted card's row id goes
+   in S.giftSkip so it stays deleted. A sale already typed in by hand (same day,
+   amount and name) just takes the row id instead of showing up twice. */
+let giftFeed="";
+function giftMerge(rows){
+  const skip=S.giftSkip||[]; let added=0, tied=0;
+  rows.forEach(r=>{ const d=r.data||{}, amt=r2(num(d.amt)), ref=String(r.id||"");
+    if(!/^gift:/.test(ref)||!(amt>0)||!/^\d{4}-\d\d-\d\d$/.test(d.date||"")) return;
+    if(skip.indexOf(ref)>-1||giftCards().some(c=>c.ref===ref)) return;
+    const typed=giftCards().find(c=>!c.ref&&c.date===d.date&&r2(num(c.amt))===amt
+      &&(strongName(c.buyer,d.buyer)||String(c.buyer).trim().toLowerCase()===String(d.buyer||"").trim().toLowerCase()));
+    if(typed){ typed.ref=ref; tied++; return; }
+    giftCards().push({id:"gc-"+ref.slice(5),date:d.date,amt,buyer:String(d.buyer||"Unknown"),to:"",
+      how:"Stripe (online)",note:"",ref}); added++; });
+  return {added,tied};
+}
+async function giftPull(){
+  if(!supa) return;
+  try{
+    const { data, error } = await supa.from(SUPA_TABLE).select("id,data").like("id","gift:%");
+    giftFeed=error?"off":"on";
+    if(!error&&data){ const m=giftMerge(data);
+      if(m.added||m.tied){ autoLinkGifts(); save(); renderAll();
+        if(m.added) toast(m.added+" online gift card sale"+(m.added===1?"":"s")+" added."); } }
+  }catch(e){ giftFeed="off"; }
+  if(VIEW==="gifts"&&giftFeed==="off"){ const el=$("#giftFeed"); if(el) el.hidden=false; }
+}
 /* The job's Kansas sales base: the whole price on a Kansas job, deposit included,
    less any slice paid another way that isn't Kansas. A gift card slice is like
    the deposit — prepaid — so on a Kansas job it stays in the Kansas base. */
@@ -973,8 +1052,14 @@ function totals(p){
      cash (less any deposit already paid online), plus every cash tip that went
      in the drawer — on a cash job OR a card/Venmo job. A tip the crew split
      themselves never reached the drawer. See tipInDrawer(). */
+  /* Gift cards sold in the period. Not revenue (see giftBook), but one sold for
+     cash does put real bills in the box. */
+  const gs=giftCards().filter(c=>(periodOf(c.date)||{}).id===p);
+  const giftSold=r2(gs.reduce((a,c)=>a+num(c.amt),0));
+  const giftUsed=r2(done.reduce((a,j)=>a+giftPart(j),0));
   const cashIn=r2(done.reduce((a,j)=>a+cashPart(j),0)
-    + done.reduce((a,j)=>a+(tipInDrawer(j)?num(j.tip):0),0));
+    + done.reduce((a,j)=>a+(tipInDrawer(j)?num(j.tip):0),0)
+    + gs.reduce((a,c)=>a+(soldForCash(c)?num(c.amt):0),0));
   /* Kansas sales tax follows where the WORK happened, not how it was paid. The
      deposit stays in the Kansas base even though Stripe settles like a Missouri
      card — dropping it here would quietly under-reserve the tax. */
@@ -982,7 +1067,7 @@ function totals(p){
   const labor=r2(ownerCost+empCost);
   return {revenue,tips,ownerComm:r2(ownerComm),empComm:r2(empComm),empTips,empAdj,ownerTips,ownerAdj,
     empWages,empTax,empTaxEst,empTaxQB,taxParts,empCost,ownerCost,reimb,x:X,deposits,
-    tipsCash,empTipsCash,empTipsPay,
+    tipsCash,empTipsCash,empTipsPay,giftSold,giftUsed,
     tipOut:r2(tipOut),adj:r2(adj),hours:r2(hours),opex,net,cashIn,ksSales,labor,
     jobs:done.length, solo:done.filter(j=>(j.techs||[]).filter(Boolean).length===1).length,
     avg:done.length?revenue/done.length:0,
@@ -1095,7 +1180,7 @@ function plan(p){
 
 /* ---------------- ui ---------------- */
 let CUR=(periodOf(todayISO())||PERIODS[15]).id, VIEW="period";
-const TITLES={period:"Pay period",moves:"Money moves",payroll:"Payroll",incent:"Incentives",jobs:"Jobs",spend:"Spend",months:"Monthly report",year:"Year",setup:"Setup"};
+const TITLES={period:"Pay period",moves:"Money moves",payroll:"Payroll",incent:"Incentives",jobs:"Jobs",gifts:"Gift cards",spend:"Spend",months:"Monthly report",year:"Year",setup:"Setup"};
 function fillPeriods(){
   $("#periodSel").innerHTML=PERIODS.map(p=>{const t=totals(p.id);
     return `<option value="${p.id}"${p.id===CUR?" selected":""}>${esc(p.label)}${(t.jobs||t.opex)?"":"  ·  empty"}</option>`;}).join("");
@@ -1127,6 +1212,8 @@ function renderPeriod(){
       ${P.box?kpi("Cash box",money0(P.box.inBox),boxSub(P.box)+" — pays owners first","cash")
         :kpi("In hand",money0(t.cashIn),"cash, cheques to you, drawer tips — pays owners first","cash")}
       ${t.deposits?kpi("Online deposits",money0(t.deposits),"taken on Stripe up front","cash"):""}
+      ${t.giftSold||t.giftUsed?kpi("Money in",money0(moneyIn(t)),[t.giftSold?"+ "+money0(t.giftSold)+" cards sold":"",
+        t.giftUsed?"− "+money0(t.giftUsed)+" paid by card":""].filter(Boolean).join(", "),"cash"):""}
       ${kpi("Owner work pay",money0(P.ownerPay),"Habib + Ryan")}
       ${kpi("Employee wages",money0(t.empWages),"through QuickBooks")}
       ${kpi("To savings",money0(P.toSavings),"tax reserve","pos")}
@@ -1188,6 +1275,8 @@ function readiness(P){
     [flags.length===0,"No employee under minimum wage",flags.map(f=>f.name+" needs "+money(f.topup)).join("; ")+"."],
     [t.opex>0,"Spend entered for this period","No spend yet — net income will read high."]
   ];
+  const gl=giftBook().loose.filter(x=>(periodOf(x.job.date)||{}).id===CUR).length;
+  if(gl) rows.push([false,"Gift cards matched",gl+" gift card job(s) don't say which card paid. Pick it on the Gift cards screen."]);
   return rows.map(([ok,g,b])=>{
     const soft=!ok&&(g.indexOf("Spend")===0);
     return `<div class="chk ${ok?"ok":(soft?"wa":"no")}"><span class="ic">${ok?"OK":(soft?"?":"!")}</span><span>${ok?esc(g):esc(b)}</span></div>`;}).join("");
@@ -1257,6 +1346,7 @@ function renderMoves(){
       ${B?kpi("Cash box",money0(B.inBox),boxSub(B),"cash")
         :kpi("In hand",money0(t.cashIn),"cash, cheques to you, drawer tips; deposits excluded","cash")}
       ${t.deposits?kpi("Online deposits",money0(t.deposits),"already in the bank via Stripe","cash"):""}
+      ${t.giftSold?kpi("Gift cards sold",money0(t.giftSold),"paid to you, still owed as details","cash"):""}
       ${kpi("Owner work pay",money0(P.ownerPay),"Habib + Ryan")}
       ${kpi("Covered by cash",money0(P.cashToOwners),P.ownerPay?pct(P.cashToOwners/P.ownerPay)+" of owner pay":"","cash")}
       ${kpi("Bank transfer needed",money0(P.ownerTransfer),P.ownerTransfer?"after cash":(P.ownerPay?"cash covered it all":"nobody to pay"),P.ownerTransfer?"warn":"pos")}
@@ -1584,10 +1674,11 @@ function bookingSuggest(j){
   return incList().find(b=>b.type==="booking"&&b.status==="approved"&&!bookingLinked(b)&&bookingWindow(b,j)
     &&sameName(b.customer,j.customer)&&(j.notBooking||[]).indexOf(b.id)<0)||null;
 }
-function autoLinkAll(){ return {m:autoLinkMembers(), b:autoLinkBookings()}; }
+function autoLinkAll(){ return {m:autoLinkMembers(), b:autoLinkBookings(), g:autoLinkGifts()}; }
 const linkedNote=r=>{ if(typeof r==="number") r={m:r,b:0}; const parts=[];
   if(r.m) parts.push(r.m+" member detail"+(r.m===1?"":"s"));
   if(r.b) parts.push(r.b+" code booking"+(r.b===1?"":"s"));
+  if(r.g) parts.push(r.g+" gift card"+(r.g===1?"":"s"));
   return parts.length?" "+parts.join(" and ")+" matched automatically.":""; };
 /* Same kind of entry, same customer, within 30 days, not denied: probably both
    techs logged the same review. */
@@ -2528,6 +2619,9 @@ function renderYear(){
       ${kpi("Kansas sales",money0(y.ks),"YTD")}
       ${kpi("Set aside to savings",money0(y.sav),"income + KS sales tax","pos")}
       ${kpi("Hours logged",r2(y.hrs)||"—","across the crew")}
+      ${giftCards().length?kpi("Money in",money0(moneyIn({revenue:y.rev,giftUsed:rows.reduce((a,r)=>a+r.giftUsed,0),giftSold:giftBook().sold})),
+        "revenue + cards sold − paid by card","cash")
+        +kpi("Gift cards sold",money0(giftBook().sold),money0(giftBook().left)+" still owed as details","cash"):""}
     </div>
     <div class="card"><h2>Net income by pay period</h2>
       <p class="sub">Above the line made money. Hover for the breakdown.</p>
@@ -2801,11 +2895,91 @@ function loadSample(){
   S.spend.PP16={Gas:213.53,Supplies:1258.30,Food:69.16,Ads:1079.79,Accountant:60,Insurance:112.97,GHL:31.87,Other:468};
 }
 
+/* ---- GIFT CARDS ---- */
+function renderGifts(){
+  $("#viewSub").textContent="every card, all year";
+  const G=giftBook(), s=S.settings;
+  const cards=G.cards.slice().sort((a,b)=>b.card.date.localeCompare(a.card.date));
+  const open=cards.filter(c=>c.left>0.004);
+  const mon=k=>MN[+k.slice(5,7)-1]+" "+k.slice(0,4), M={};
+  const mrow=iso=>M[iso.slice(0,7)]||(M[iso.slice(0,7)]={n:0,sold:0,used:0});
+  cards.forEach(c=>{ const m=mrow(c.card.date); m.n++; m.sold=r2(m.sold+c.amt);
+    c.uses.forEach(u=>{ const x=mrow(u.job.date); x.used=r2(x.used+u.amt); }); });
+  const months=Object.keys(M).sort().reverse();
+  const who=c=>esc(c.card.buyer||"—")+(c.card.to&&c.card.to!==c.card.buyer?' <span class="hint">for '+esc(c.card.to)+'</span>':"");
+  $("#v-gifts").innerHTML=`
+    <div class="kpis">
+      ${kpi("Gift cards sold",money0(G.sold),cards.length+" card"+(cards.length===1?"":"s"),"cash")}
+      ${kpi("Used so far",money0(G.used),"already counted as job revenue")}
+      ${kpi("Still owed as details",money0(G.left),open.length+" card"+(open.length===1?"":"s")+" with money left",G.left?"warn":"")}
+    </div>
+    <p class="hint" style="margin:0 0 .9rem">A sale counts in <b>Money in</b> the day it's sold. It counts in revenue the day
+      the detail is done, and the crew earn their normal commission then. Online sales show up here by themselves.</p>
+    <p class="hint" id="giftFeed" style="margin:0 0 .9rem;color:var(--warn)"${giftFeed==="off"?"":" hidden"}>Couldn't check for new
+      online sales just now. Reload the page to try again.</p>
+    ${G.loose.length?`<div class="card" style="border-left:3px solid var(--warn)"><h2>Which card paid for these?</h2>
+      <p class="sub">These jobs were paid with a gift card. Pick the card so its balance goes down.</p>
+      <div class="scroll"><table><thead><tr><th>Date</th><th>Customer</th><th class="n">On the card</th><th>Card</th></tr></thead>
+      <tbody>${G.loose.map(x=>`<tr><td>${esc(fmtD(x.job.date))}</td><td>${esc(x.job.customer)}</td><td class="n">${money(x.amt)}</td>
+        <td><select data-giftjob="${esc(x.job.id)}" aria-label="Card used by ${esc(x.job.customer)}"><option value="">— pick —</option>
+          ${open.map(c=>`<option value="${esc(c.card.id)}">${esc((c.card.to||c.card.buyer||"no name")+", "+money(c.left)+" left, sold "+fmtD(c.card.date))}</option>`).join("")}
+          <option value="none">Not a card we sold (free bonus)</option></select></td></tr>`).join("")}</tbody></table></div></div>`:""}
+    <div class="card"><h2>Add a gift card sale</h2>
+      <p class="sub">Only for cards sold in person. Online sales add themselves.</p>
+      <div class="grid">
+        <div class="f"><label for="gd">Date sold</label><input id="gd" type="date" value="${esc(todayISO())}"></div>
+        <div class="f"><label for="ga">Amount</label><input id="ga" type="number" min="0" step="0.01" inputmode="decimal"></div>
+        <div class="f"><label for="gb">Who bought it</label><input id="gb" placeholder="first and last name"></div>
+        <div class="f"><label for="gt">Who it's for</label><input id="gt" placeholder="optional"></div>
+        <div class="f"><label for="gh">Paid with</label><select id="gh">${opts(s.methods.filter(m=>!isGiftM(m)),"Stripe (online)")}</select></div>
+        <div class="f"><label for="gn">Note</label><input id="gn" placeholder="optional"></div>
+      </div>
+      <div class="bar"><button class="pri" id="addGift">Add gift card</button>
+        <span class="hint">Type what the customer paid. A free $50 bonus isn't a sale, so leave it out.</span></div></div>
+    <div class="card"><h2>Every card</h2>
+      <div class="scroll">${cards.length?`<table>
+        <thead><tr><th>Sold</th><th>Bought by</th><th>Paid with</th><th class="n">Amount</th><th>Used on</th>
+          <th class="n">Left</th><th></th></tr></thead>
+        <tbody>${cards.map(c=>`<tr><td>${esc(fmtD(c.card.date))}</td>
+          <td>${who(c)}${c.card.note?`<div class="hint">${esc(c.card.note)}</div>`:""}</td><td>${esc(c.card.how||"—")}</td><td class="n">${money(c.amt)}</td>
+          <td>${c.uses.length?c.uses.map(u=>`${esc(fmtD(u.job.date))} ${esc(u.job.customer)} ${money(u.amt)}
+            <button class="sm ghost" data-giftoff="${esc(u.job.id)}" aria-label="Unlink ${esc(u.job.customer)}">×</button>`).join("<br>"):'<span class="hint">not used yet</span>'}
+            ${c.over?`<div class="hint" style="color:var(--warn)">${money(c.over)} more than the card held</div>`:""}</td>
+          <td class="n">${c.left>0.004?`<b>${money(c.left)}</b>`:'<span class="pill mut">used up</span>'}</td>
+          <td><button class="sm danger" data-giftdel="${esc(c.card.id)}">Delete</button></td></tr>`).join("")}</tbody>
+        <tfoot><tr><td>Total</td><td></td><td></td><td class="n">${money(G.sold)}</td><td>${money(G.used)} used</td>
+          <td class="n">${money(G.left)}</td><td></td></tr></tfoot></table>`
+        :`<div class="empty">No gift cards yet. Add the first one above.</div>`}</div></div>
+    ${months.length?`<div class="card"><h2>By month</h2>
+      <div class="scroll"><table><thead><tr><th>Month</th><th class="n">Cards sold</th><th class="n">Sold</th><th class="n">Used</th></tr></thead>
+        <tbody>${months.map(k=>`<tr><td>${esc(mon(k))}</td><td class="n">${M[k].n||"—"}</td>
+          <td class="n">${M[k].sold?money(M[k].sold):"—"}</td><td class="n">${M[k].used?money(M[k].used):"—"}</td></tr>`).join("")}</tbody></table></div></div>`:""}`;
+  $("#addGift").addEventListener("click",()=>{
+    const date=$("#gd").value, amt=r2(num($("#ga").value)), buyer=$("#gb").value.trim();
+    if(!date) return toast("Pick the date it was sold.");
+    if(!(amt>0)) return toast("Type the amount first.");
+    if(!buyer) return toast("Type who bought it.");
+    giftCards().push({id:"gc-"+uid(),date,amt,buyer,to:$("#gt").value.trim(),how:$("#gh").value,note:$("#gn").value.trim()});
+    const g=autoLinkGifts(); save(); renderAll();
+    toast("Added "+money(amt)+" gift card."+linkedNote({g}));});
+  $$("[data-giftjob]").forEach(el=>el.addEventListener("change",()=>{ if(!el.value) return;
+    const j=S.jobs.find(x=>x.id===el.dataset.giftjob); if(!j) return;
+    j.giftCard=el.value; save(); renderAll(); toast(el.value==="none"?"Left off your card balances.":"Card balance updated.");}));
+  $$("[data-giftoff]").forEach(b=>b.addEventListener("click",()=>{
+    const j=S.jobs.find(x=>x.id===b.dataset.giftoff); if(!j) return;
+    delete j.giftCard; j.giftAsk=true;      // don't re-pick by itself what was just undone
+    save(); renderAll(); toast("Unlinked. Pick the right card at the top.");}));
+  $$("[data-giftdel]").forEach(b=>arm(b,()=>{
+    const c=giftCards().find(x=>x.id===b.dataset.giftdel);
+    if(c&&c.ref) S.giftSkip=(S.giftSkip||[]).concat(c.ref);
+    S.giftCards=giftCards().filter(x=>x!==c); save(); renderAll(); toast("Gift card deleted.");}));
+}
+
 /* ---- boot ---- */
 function renderAll(){
   grossMemo={}; cashMemo=null;
   fillPeriods();
-  ({period:renderPeriod,moves:renderMoves,payroll:renderPayroll,incent:renderIncent,jobs:renderJobs,
+  ({period:renderPeriod,moves:renderMoves,payroll:renderPayroll,incent:renderIncent,jobs:renderJobs,gifts:renderGifts,
     spend:renderSpend,months:renderMonths,year:renderYear,setup:renderSetup})[VIEW]();
   paintSync();
 }
