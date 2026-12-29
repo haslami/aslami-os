@@ -1154,7 +1154,11 @@ function cashBook(){
    most until the two are level, then split the rest evenly. What each is still
    owed, the bank transfer, comes out the same. If the cash runs out before they
    are level, all of it goes to the one owed more and the gap is as small as it
-   can be. Works in whole cents, so an odd total leaves them one cent apart. */
+   can be.
+   They pay each other in bills, so each share is then brought to whole dollars:
+   round down, and hand the dollars left over to whoever is owed more. That keeps
+   the two transfers within a dollar. Loose change goes out only when the box
+   itself has some, or when the cash covers all of their pay. */
 const EVEN_FROM="PP26";
 function evenCash(pay,cash){
   const owed=pay.map(v=>Math.max(0,Math.round(num(v)*100))), start=owed.slice();
@@ -1166,7 +1170,13 @@ function evenCash(pay,cash){
     if(step<1){ at.slice(0,left).forEach(i=>owed[i]--); break; }
     at.forEach(i=>owed[i]-=step); left-=step*at.length;
   }
-  return start.map((v,i)=>(v-owed[i])/100);
+  const give=start.map((v,i)=>Math.floor((v-owed[i])/100)*100);
+  let rest=Math.min(Math.round(num(cash)*100),start.reduce((a,b)=>a+b,0))-give.reduce((a,b)=>a+b,0);
+  while(rest>0){
+    const due=start.map((v,i)=>v-give[i]), i=due.indexOf(Math.max(...due)), amt=Math.min(100,rest,due[i]);
+    give[i]+=amt; rest-=amt;
+  }
+  return give.map(v=>v/100);
 }
 
 /* THE MONEY PLAN — cash first to owners, then what to move and why */
@@ -1325,7 +1335,8 @@ function renderMoves(){
   const paid=P.share.filter(s=>s.earned>0.004), hi=paid.length?paid.reduce((a,s)=>s.transfer>a.transfer?s:a):null;
   const lo=paid.length?paid.reduce((a,s)=>s.transfer<a.transfer?s:a):null, gap=hi?r2(hi.transfer-lo.transfer):0;
   const evenNote=!(P.even&&paid.length>1&&P.cashToOwners>0.004&&P.ownerTransfer>0.004)?"":
-    `<p class="hint">${gap<0.015?"Split so you both get the same bank transfer: <b>"+money(hi.transfer)+"</b> each"+(gap>0.004?" (one cent apart, because the total is an odd number of cents)":"")+"."
+    `<p class="hint">${gap<0.005?"Split in whole dollars so you both get the same bank transfer: <b>"+money(hi.transfer)+"</b> each."
+      :gap<1.005?"Split in whole dollars so your bank transfers come out as close as they can: <b>"+money(gap)+"</b> apart."
       :"There isn't enough cash to make your bank transfers the same. All of it goes to "+esc(hi.name)+", which gets you as close as possible: "+money(gap)+" apart."}</p>`;
   /* A period on the cash-box rule never deposits: what's left stays in the box. */
   const leftNote=!B?(P.cashLeft>0.004?mv("deposit","cash","Deposit the remaining cash",
