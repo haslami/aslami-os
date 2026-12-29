@@ -285,7 +285,7 @@ function blank(){return{
     incent:{review:5, memberFirst:.15, memberNext:.05, split:true, onJob:true}
   },
   jobs:[], spend:{}, moves:{}, submitted:{}, extras:{}, incentives:[], giftCards:[], qbTax:{},
-  cashBox:{start:"PP23",carry:{},took:{},adj:{}}
+  cashBox:{start:"PP23",carry:{},took:{},adj:{},paid:{}}
 };}
 const KEY="matrix-ledger-v3";
 let S=blank(), cloud=null, cloudAt=0, localAt=0;
@@ -413,7 +413,7 @@ function migrate_(st){
   try{ if(!st.qbTax) st.qbTax={}; }catch(e){}
   try{ if(!st.cashBox) st.cashBox={start:"PP23",carry:{},took:{}};
     if(!st.cashBox.carry) st.cashBox.carry={}; if(!st.cashBox.took) st.cashBox.took={};
-    if(!st.cashBox.adj) st.cashBox.adj={}; }catch(e){}
+    if(!st.cashBox.adj) st.cashBox.adj={}; if(!st.cashBox.paid) st.cashBox.paid={}; }catch(e){}
   try{ if(st.settings.depositAmount===undefined) st.settings.depositAmount=50; }catch(e){}
   try{ if(!st.settings.merchantRules) st.settings.merchantRules={}; }catch(e){}
   try{ if(!Array.isArray(st.settings.rateHistory)) st.settings.rateHistory=[]; }catch(e){}
@@ -1114,7 +1114,8 @@ function payroll(p){
      carried in  = last period's leftover, or the counted amount in carry[p]
      in the box  = carried in + cash collected this period
                    + cash added by hand - cash taken out by hand (adj[p])
-     taken out   = owner work pay, up to what is in the box, or took[p]
+     taken out   = owner work pay, up to what is in the box, or took[p],
+                   or what each owner really took, once typed in paid[p]
      carried out = in the box - taken out
    The hand entries (15 Dec 2026) are for cash that moves for any other reason:
    money put in from outside, cash spent on supplies, part of it deposited.
@@ -1132,7 +1133,7 @@ function cashBook(){
   let carry=0;
   if(i0>-1) PERIODS.slice(i0).forEach(p=>{
     const cashIn=totals(p.id).cashIn;
-    const ownerPay=r2(payroll(p.id).filter(r=>r.owner).reduce((a,r)=>a+r.gross,0));
+    const own=payroll(p.id).filter(r=>r.owner), ownerPay=r2(own.reduce((a,r)=>a+r.gross,0));
     const carryCalc=carry, carrySet=setAmt((cb.carry||{})[p.id]), carryIn=carrySet===null?carry:carrySet;
     const adj=((cb.adj||{})[p.id]||[]).filter(x=>x&&num(x.amt)>0);
     const added=r2(adj.filter(x=>x.type==="add").reduce((a,x)=>a+num(x.amt),0));
@@ -1140,11 +1141,13 @@ function cashBook(){
     const before=r2(carryIn+cashIn+added);
     const inBox=r2(Math.max(0,before-removed)), auto=r2(Math.min(inBox,ownerPay));
     const tookSet=setAmt((cb.took||{})[p.id]);
-    const took=tookSet===null?auto:r2(Math.min(tookSet,inBox));
-    carry=r2(inBox-took);
+    const split=splitCash(p.id,own,tookSet===null?auto:r2(Math.min(tookSet,inBox)));
+    const took=split.took;
+    carry=r2(Math.max(0,inBox-took));
     book[p.id]={carryIn,carryCalc,carrySet:carrySet!==null,cashIn,adj,added,removed,
       short:r2(Math.max(0,removed-before)),inBox,ownerPay,auto,took,
-      tookSet:tookSet!==null,over:tookSet!==null&&tookSet>inBox+0.004,carryOut:carry};
+      tookSet:tookSet!==null,over:!split.any&&tookSet!==null&&tookSet>inBox+0.004,
+      split,overBy:split.any?r2(Math.max(0,took-inBox)):0,carryOut:carry};
   });
   cashMemo={S,at:S.savedAt,book};
   return book;
@@ -1179,6 +1182,24 @@ function evenCash(pay,cash){
   return give.map(v=>v/100);
 }
 
+/* WHAT EACH OWNER TAKES — the suggested split of the cash going out, until they
+   type what they really took (paid[p][name]), because the bills don't always
+   come out to the suggestion. Typed amounts win. Anyone not typed gets the rest
+   of the cash, up to their own work pay. Before EVEN_FROM the suggestion is the
+   old split, in proportion to what each earned: that is how they were paid. */
+function splitCash(p,owners,out){
+  const pay=owners.map(r=>r.gross), total=r2(pay.reduce((a,v)=>a+v,0)), work=r2(Math.min(out,total));
+  const even=PERIODS.findIndex(x=>x.id===p)>=PERIODS.findIndex(x=>x.id===EVEN_FROM);
+  const suggest=even?evenCash(pay,work):pay.map(v=>total?r2(work*(v/total)):0);
+  const rec=((S.cashBox||{}).paid||{})[p]||{}, typed=owners.map(r=>setAmt(rec[r.name]));
+  if(!typed.some(v=>v!==null)) return {even,any:false,typed,suggest,cash:suggest,took:out};
+  const left=r2(Math.max(0,out-typed.reduce((a,v)=>a+(v||0),0)));
+  const rest=evenCash(pay.map((v,i)=>typed[i]===null?v:0),left);
+  const cash=typed.map((v,i)=>v===null?rest[i]:v);
+  return {even,any:true,typed,suggest:suggest.map((v,i)=>typed[i]===null?rest[i]:v),cash,
+    took:r2(cash.reduce((a,v)=>a+v,0))};
+}
+
 /* THE MONEY PLAN — cash first to owners, then what to move and why */
 function plan(p){
   const t=totals(p), pr=payroll(p), rs=S.settings.reserve;
@@ -1188,16 +1209,14 @@ function plan(p){
      or what they take out of the cash box from cashBox.start on */
   const box=cashBook()[p]||null;
   const cashOut=box?box.took:t.cashIn;
-  const cashToOwners=r2(Math.min(cashOut, ownerPay));
-  const cashExtra=box?r2(Math.max(0, box.took-ownerPay)):0;   // taken beyond work pay
-  /* From EVEN_FROM on, the cash goes out so both owners get the same bank
-     transfer. Earlier periods were paid by the old split, in proportion to what
-     each earned, so they keep it. */
-  const even=PERIODS.findIndex(x=>x.id===p)>=PERIODS.findIndex(x=>x.id===EVEN_FROM);
-  const evenShare=even?evenCash(owners.map(r=>r.gross),cashToOwners):null;
-  const share=owners.map((r,i)=>({name:r.name, earned:r.gross,
-    cash:even? evenShare[i] : ownerPay? r2(cashToOwners*(r.gross/ownerPay)) : 0}));
+  const split=box?box.split:splitCash(p,owners,t.cashIn), even=split.even, typed=split.any;
+  /* cash = the part that settles work pay; took = everything that left the box */
+  const share=owners.map((r,i)=>({name:r.name, earned:r.gross, suggest:split.suggest[i], typed:split.typed[i],
+    took:split.cash[i], cash:typed? r2(Math.min(split.cash[i],Math.max(0,r.gross))) : split.cash[i]}));
   share.forEach(s=>s.transfer=r2(s.earned-s.cash));
+  const cashToOwners=typed? r2(share.reduce((a,s)=>a+s.cash,0)) : r2(Math.min(cashOut, ownerPay));
+  const cashExtra=!box?0: typed? r2(share.reduce((a,s)=>a+s.took-s.cash,0))
+    : r2(Math.max(0, box.took-ownerPay));   // taken beyond work pay
   const ownerTransfer=r2(Math.max(0, ownerPay-cashToOwners));
   const cashLeft=box?box.carryOut:r2(Math.max(0, t.cashIn-cashToOwners));
   const taxBaseAmt = rs.taxBase==="transfer" ? ownerTransfer : ownerPay;
@@ -1206,7 +1225,7 @@ function plan(p){
   const qbRun=r2(t.empWages);
   const qbCost=r2(t.empWages+t.empTax);
   const distr=Object.keys(S.settings.dist).map(k=>({k,pctv:S.settings.dist[k],amt:r2(t.net*S.settings.dist[k])}));
-  return {t,pr,owners,ownerPay,cashToOwners,share,even,ownerTransfer,cashLeft,box,cashExtra,
+  return {t,pr,owners,ownerPay,cashToOwners,share,even,typed,ownerTransfer,cashLeft,box,cashExtra,
     incomeTaxSave,ksSave,taxBaseAmt,qbRun,qbCost,distr,
     toSavings:r2(incomeTaxSave+ksSave)};
 }
@@ -1330,14 +1349,30 @@ function renderMoves(){
     .map(s=>mv("cash-"+s.name,"cash",esc(s.name)+" takes "+money(s.cash)+(B?" from the cash box":" from money already in hand"),
       "Part of the "+money(s.earned)+" they earned working jobs, settled from "+(B?"the cash box (cash, cheques written to Habib, drawer tips — this period's and whatever carried in)":"cash collected and any cheque written to them directly")+". That money never passed through the business account, so there is no transfer and no tax reserve on this part.",s.cash)).join("")
     + (P.cashExtra>0.004?mv("cash-extra","cash","Extra cash taken beyond work pay",
-      "You took more out of the box than the "+money(P.ownerPay)+" work pay this period. The extra isn't work pay: count it toward your share of the profit (Distribution of net on the Pay period screen).",P.cashExtra):"");
+      (P.typed?esc(P.share.filter(s=>s.took>s.cash+0.004).map(s=>s.name).join(" and "))+" took more cash than their own work pay this period."
+        :"You took more out of the box than the "+money(P.ownerPay)+" work pay this period.")+" The extra isn't work pay: count it toward your share of the profit (Distribution of net on the Pay period screen).",P.cashExtra):"");
   /* Say how the cash was split, and when there wasn't enough to even it out. */
   const paid=P.share.filter(s=>s.earned>0.004), hi=paid.length?paid.reduce((a,s)=>s.transfer>a.transfer?s:a):null;
   const lo=paid.length?paid.reduce((a,s)=>s.transfer<a.transfer?s:a):null, gap=hi?r2(hi.transfer-lo.transfer):0;
-  const evenNote=!(P.even&&paid.length>1&&P.cashToOwners>0.004&&P.ownerTransfer>0.004)?"":
+  const evenNote=P.typed?(paid.length>1?`<p class="hint">Going by what you typed, ${gap<0.005?"you both get the same bank transfer: <b>"+money(hi.transfer)+"</b> each."
+      :"your bank transfers are "+paid.map(s=>esc(s.name)+" <b>"+money(s.transfer)+"</b>").join(" and ")+", "+money(gap)+" apart."}${P.share.filter(s=>s.typed===null&&s.took>0.004).map(s=>" "+esc(s.name)+" gets the "+money(s.took)+" that's left.").join("")}</p>`:"")
+    :!(P.even&&paid.length>1&&P.cashToOwners>0.004&&P.ownerTransfer>0.004)?"":
     `<p class="hint">${gap<0.005?"Split in whole dollars so you both get the same bank transfer: <b>"+money(hi.transfer)+"</b> each."
       :gap<1.005?"Split in whole dollars so your bank transfers come out as close as they can: <b>"+money(gap)+"</b> apart."
       :"There isn't enough cash to make your bank transfers the same. All of it goes to "+esc(hi.name)+", which gets you as close as possible: "+money(gap)+" apart."}</p>`;
+  /* The bills don't always come out to the suggestion, so what each really took
+     can be typed, and the transfers follow it. */
+  const tookTable=!(B&&P.share.length&&(B.inBox>0.004||P.typed))?"":`
+      <div class="scroll" style="margin:.5rem 0"><table><thead><tr><th>Cash</th><th class="n">Suggested</th><th class="n">Actually<br>took</th><th class="n">Bank<br>transfer</th></tr></thead><tbody>
+      ${P.share.map((s,i)=>`<tr><td>${esc(s.name)}</td>
+        <td class="n">${money(s.suggest)}</td>
+        <td class="n"><input id="ownCash${i}" data-owncash="${esc(s.name)}" type="number" step="0.01" min="0" inputmode="decimal" aria-label="Cash ${esc(s.name)} actually took"
+          style="width:4.6rem;text-align:right;padding-left:.3rem;padding-right:.4rem;appearance:textfield;-moz-appearance:textfield" placeholder="${s.took.toFixed(2)}" value="${s.typed===null?"":s.typed.toFixed(2)}"></td>
+        <td class="n"><b>${money(Math.max(0,s.transfer))}</b></td></tr>`).join("")}
+      </tbody></table></div>
+      ${B.overBy>0.004?`<p class="hint" style="color:var(--warn)">That is ${money(B.overBy)} more than the ${money(B.inBox)} in the box. If there really was more cash, fix "Carried in, counted" above.</p>`:""}
+      <p class="hint">If the bills don't come out to the suggestion, type what you each really took and the transfers update. Leave it blank to go with the suggestion.</p>
+      ${P.typed?'<div class="bar" style="margin:.4rem 0 .7rem"><button class="sm" id="ownCashReset">Back to the suggestion</button></div>':""}`;
   /* A period on the cash-box rule never deposits: what's left stays in the box. */
   const leftNote=!B?(P.cashLeft>0.004?mv("deposit","cash","Deposit the remaining cash",
         "Cash left after paying owners. Put it in the business account so the books match the bank.",P.cashLeft):"")
@@ -1353,17 +1388,17 @@ function renderMoves(){
         <span>${money(x.type==="add"?num(x.amt):-num(x.amt))}</span></div>`).join("")}
       <div class="qbrow tot"><span>In the box</span><span>${money(B.inBox)}</span></div>
       ${B.short?`<p class="hint" style="color:var(--warn)">You took out ${money(B.short)} more than the box had, so it counts as empty. If there really was more, fix "Carried in".</p>`:""}
-      <div class="qbrow"><span>Taken out to pay you two ${B.tookSet?'<span class="pill warn">you set this</span>':'<span class="hint">your work pay, up to what is in the box</span>'}</span><span>${money(-B.took)}</span></div>
+      <div class="qbrow"><span>Taken out to pay you two ${B.split.any?'<span class="pill warn">what you each took</span>':B.tookSet?'<span class="pill warn">you set this</span>':'<span class="hint">your work pay, up to what is in the box</span>'}</span><span>${money(-B.took)}</span></div>
       <div class="qbrow tot"><span>Stays in the box for ${esc(nextTxt)}</span><span>${money(B.carryOut)}</span></div>
       ${B.over?`<p class="hint" style="color:var(--warn);margin-top:.45rem">You typed more than the box holds, so it counts as everything in the box. If there really was more, fix "Carried in".</p>`:""}
       <div class="grid" style="margin-top:.7rem">
         <div class="f"><label for="boxCarry">Carried in, counted</label>
           <input id="boxCarry" type="number" step="0.01" min="0" inputmode="decimal" placeholder="${money(B.carryCalc)} ledger" value="${B.carrySet?B.carryIn.toFixed(2):""}"></div>
         <div class="f"><label for="boxTook">Taken out this period</label>
-          <input id="boxTook" type="number" step="0.01" min="0" inputmode="decimal" placeholder="${money(B.auto)} auto" value="${B.tookSet?setAmt(S.cashBox.took[CUR]).toFixed(2):""}"></div>
+          <input id="boxTook" type="number" step="0.01" min="0" inputmode="decimal" placeholder="${money(B.auto)} auto" value="${B.split.any?B.took.toFixed(2):B.tookSet?setAmt(S.cashBox.took[CUR]).toFixed(2):""}"></div>
       </div>
       <div class="bar"><button class="sm" id="boxEmpty">We emptied the box</button>
-        ${(B.carrySet||B.tookSet)?'<button class="sm" id="boxAuto">Back to automatic</button>':""}</div>
+        ${(B.carrySet||B.tookSet||B.split.any)?'<button class="sm" id="boxAuto">Back to automatic</button>':""}</div>
       <p class="hint">Leave both boxes blank and the ledger keeps the count itself. Type a number only when the real box is
         different, and it carries forward from there.</p>
       <div class="grouplbl" style="margin-top:.9rem">Add or take out cash by hand</div>
@@ -1398,7 +1433,7 @@ function renderMoves(){
     <div class="card">
       <h2>Do these, in this order</h2>
       <p class="sub">Tick them off as you go. This resets per pay period.</p>
-      ${cashRows?`<div class="grouplbl">1 · Pay owners from ${B?"the cash box":"money already in hand"}</div>${evenNote}${cashRows}`
+      ${cashRows||tookTable?`<div class="grouplbl">1 · Pay owners from ${B?"the cash box":"money already in hand"}</div>${evenNote}${tookTable}${cashRows}`
         :(B&&B.carryOut>0.004?`<div class="grouplbl">1 · Cash box</div>`:"")}
       ${leftNote}
       ${!cashRows&&P.cashLeft<=0.004?`<p class="hint">${B?"The cash box is empty":"No cash collected this period"} — everything goes by transfer.</p>`:""}
@@ -1432,7 +1467,9 @@ function renderMoves(){
   $("#resetMoves").addEventListener("click",()=>{S.moves[CUR]={};save();renderMoves();});
   /* cash box corrections: blank = the ledger's own figure */
   const boxSet=(k,v)=>{ const cb=S.cashBox||(S.cashBox={start:"PP23",carry:{},took:{}}), m=cb[k]||(cb[k]={});
-    if(v===null) delete m[CUR]; else m[CUR]=v; save(); renderAll(); };
+    if(v===null) delete m[CUR]; else m[CUR]=v;
+    if(k==="took"&&cb.paid) delete cb.paid[CUR];   // a new total starts the split over
+    save(); renderAll(); };
   const bc=$("#boxCarry"), bt=$("#boxTook"), be=$("#boxEmpty"), ba=$("#boxAuto");
   if(bc) bc.addEventListener("change",()=>{ const v=bc.value.trim()===""?null:setAmt(bc.value);
     boxSet("carry",v); toast(v===null?"Carried in is back to the ledger's figure.":"Carried in set to "+money(v)+" for "+p.short+"."); });
@@ -1440,8 +1477,24 @@ function renderMoves(){
     boxSet("took",v); toast(v===null?"Taken out is automatic again.":"Taken out set to "+money(v)+" for "+p.short+"."); });
   if(be) be.addEventListener("click",()=>{ boxSet("took",B.inBox);
     toast("Box emptied: "+money(B.inBox)+" taken out, nothing carries into "+nextTxt+"."); });
-  if(ba) ba.addEventListener("click",()=>{ const cb=S.cashBox; delete cb.carry[CUR]; delete cb.took[CUR];
+  if(ba) ba.addEventListener("click",()=>{ const cb=S.cashBox; delete cb.carry[CUR]; delete cb.took[CUR]; if(cb.paid) delete cb.paid[CUR];
     save(); renderAll(); toast("Back to automatic for "+p.short+"."); });
+  /* what each owner really took: blank = the suggestion. A tick next to an amount
+     that just changed comes off, so nothing reads as done at the old figure. */
+  const setPaid=fn=>{ const was=plan(CUR), cb=S.cashBox, all=cb.paid||(cb.paid={}), rec=Object.assign({},all[CUR]);
+    fn(rec); if(Object.keys(rec).length) all[CUR]=rec; else delete all[CUR];
+    cashMemo=null; const now=plan(CUR), m=S.moves[CUR];
+    if(m){ now.share.forEach((s,i)=>{ const o=was.share[i]||{}; if(o.cash!==s.cash) delete m["cash-"+s.name]; if(o.transfer!==s.transfer) delete m["xfer-"+s.name]; });
+      if(was.cashExtra!==now.cashExtra) delete m["cash-extra"]; if(was.incomeTaxSave!==now.incomeTaxSave) delete m["save-income"]; }
+    save(); };
+  $$("[data-owncash]").forEach(el=>el.addEventListener("change",()=>{ const n=el.dataset.owncash, v=el.value.trim()===""?null:setAmt(el.value);
+    setPaid(rec=>{ if(v===null) delete rec[n]; else rec[n]=v; });
+    /* wait for Tab to land on the next box, then put the cursor back there */
+    setTimeout(()=>{ const id=(document.activeElement||{}).id; renderAll(); const go=id&&document.getElementById(id); if(go) go.focus();
+      const s=plan(CUR).share.find(x=>x.name===n);
+      toast(v===null?n+" is back to the suggestion.":n+" took "+money(v)+" in cash. Transfer "+money(Math.max(0,s?s.transfer:0))+"."); },0); }));
+  const or=$("#ownCashReset");
+  if(or) or.addEventListener("click",()=>{ setPaid(rec=>{ Object.keys(rec).forEach(n=>delete rec[n]); }); renderAll(); toast("Back to the suggested split."); });
   /* hand entries: cash put in or taken out for any other reason */
   const boxAdj=type=>{ const a=setAmt($("#boxAdjAmt").value); if(!a) return toast("Type an amount first.");
     const cb=S.cashBox||(S.cashBox={start:"PP23",carry:{},took:{},adj:{}}); if(!cb.adj) cb.adj={};
