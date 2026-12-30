@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Job form</title>
+<meta name="claude:search" content="A phone form for logging a finished car detail: who worked it, the package and price, upsells added with a button, upcharges and discounts, how it was paid, the tip and photos. Dark green with a running job total at the bottom. Also called a job log, work log or job ticket form." />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<link rel="icon" type="image/png" href="icon-192.png" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<meta name="theme-color" content="#06090c" />
+<meta name="robots" content="noindex, nofollow" />
+
+<script>
+/* ============================================================
+   EDIT HERE
+   SEND_TO is the Work Log's address. Leave it "" and the page is a practice
+   copy: it works the same but saves nothing.
+   Names, vans, packages and upsells also come from the Work Log's "Lists" tab
+   when the page is live, so a change there shows up here by itself.
+   ============================================================ */
+var SEND_TO = "https://script.google.com/macros/s/AKfycby5xDAkXpCq9zPwZK1tCOpO9gV-BH2ujCbIU7aBJdCvJzFdhBNebMrurJQz81tL3Ryb/exec";
+
+var OLD_FORM = "https://docs.google.com/forms/d/e/1FAIpQLSes510WcPqZY1ZyVKu_LAvVZYNd7m5_ki8ykyCAFkV0y3oriQ/viewform";
+
+var LISTS = {
+  techs:    ["Mikey", "Kaleb", "Ian", "Ryan", "Habib"],
+  vans:     ["Gold Van", "Transit Van"],
+  packages: ["Basic", "Standard", "Premium", "Deluxe", "Exterior Only", "Other"],
+  extras:   ["Pet Hair Removal", "All Weather Mats Restoration", "Ceramic Wax", "Engine Bay Detail",
+             "Headlight Restoration", "Leather Seat Conditioning", "Leather Seat Ceramic Coating",
+             "Wheels Ceramic Coating", "Windows Ceramic Coating", "Windshield/Sunroof Ceramic Coating",
+             "Ozone/Odor Treatment", "Iron Decontamination", "Other"],
+  follow:   ["Ceramic interest", "Paint correction interest", "Maintenance plan", "Second vehicle",
+             "Fleet / commercial", "Big spender", "Rebook requested", "Referral source"]
+};
+var DISCOUNT_WHY = ["Left a review", "Deal or coupon", "Fixing a problem", "Other"];
+var REVIEW_OFF = 10;      /* filled in when "Left a review" is picked */
+var DEPOSIT = 50;
+/* ========================= END EDIT ========================= */
+</script>
+
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;min-width:0}
+  html{-webkit-text-size-adjust:100%;scroll-padding:80px 0 150px}
+  body{
+    color-scheme:dark;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+    font-size:16px;line-height:1.45;background:#06090c;color:#e8f3ec;-webkit-font-smoothing:antialiased;
+    -webkit-tap-highlight-color:transparent;min-height:100vh;overflow-x:clip;
+    padding-bottom:calc(132px + env(safe-area-inset-bottom));
+  }
+  [hidden]{display:none!important}
+  header,main,.practice p{max-width:560px;margin:0 auto}
+  header{padding:calc(20px + env(safe-area-inset-top)) 16px 16px;display:flex;align-items:center;gap:13px}
+  header img{width:42px;height:42px;border-radius:10px;flex:none}
+  h1{font-size:21px;font-weight:700;line-height:1.2}
+  header p{font-size:13.5px;color:#8aa395;margin-top:2px}
+  .practice{background:#1a1509;border-bottom:1px solid rgba(212,175,55,.42);color:#ecd9a0;font-size:14px;padding:11px 16px}
+  .link{font:inherit;font-weight:650;color:#1fc56a;background:none;border:0;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:4px 0}
+
+  main{padding:0 16px;display:grid;gap:14px}
+  section{background:#0d1512;border:1px solid rgba(212,175,55,.16);border-radius:16px;padding:18px 16px 20px;display:grid;gap:20px}
+  h2{font-size:18px;font-weight:700;line-height:1.2}
+  .q{display:grid;gap:8px}
+  .q>b,.q>label,.q legend{font-size:15.5px;font-weight:650;line-height:1.3}
+  small{display:block;font-size:13.5px;color:#9db3a6;line-height:1.4}
+  .sub{display:grid;gap:18px;border-left:2px solid rgba(31,197,106,.35);padding-left:14px}
+  .err{color:#ff9b85;font-size:14px;font-weight:600}
+  .bad .chip,.bad .in{border-color:#ff7f66}
+
+  .in{
+    font:inherit;font-size:16px;width:100%;min-height:48px;color:#e8f3ec;background:#080d0b;
+    border:1px solid rgba(212,175,55,.26);border-radius:12px;padding:11px 13px;-webkit-appearance:none;appearance:none;
+  }
+  textarea.in{min-height:84px;resize:vertical}
+  .in::placeholder{color:#6f877a}
+  .money{position:relative}
+  .money::before{content:"$";position:absolute;left:14px;top:0;line-height:48px;color:#8aa395}
+  .money .in{padding-left:28px;font-variant-numeric:tabular-nums}
+  select.in{background-image:linear-gradient(45deg,transparent 50%,#8aa395 50%),linear-gradient(135deg,#8aa395 50%,transparent 50%);
+    background-size:7px 7px;background-repeat:no-repeat;background-position:calc(100% - 21px) 21px,calc(100% - 15px) 21px}
+
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{
+    font:inherit;font-size:15px;font-weight:600;line-height:1.2;color:#d5e2da;cursor:pointer;min-height:46px;
+    background:#080d0b;border:1px solid rgba(212,175,55,.26);border-radius:12px;padding:10px 15px;
+    -webkit-appearance:none;appearance:none;
+  }
+  .chips.half .chip{flex:1 1 0}
+  .chip[aria-pressed="true"]{border-color:#1fc56a;background:#12301f;color:#fff;box-shadow:inset 0 0 0 1px #1fc56a}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:14px}
+  .row>b{font-size:15.5px;font-weight:650;line-height:1.3}
+  .row .chips{flex:none;flex-wrap:nowrap}
+  .row .chip{padding:10px 17px}
+
+  .add{
+    font:inherit;font-size:15.5px;font-weight:700;color:#1fc56a;background:none;cursor:pointer;width:100%;min-height:50px;
+    border:1.5px dashed rgba(31,197,106,.6);border-radius:12px;padding:12px;
+  }
+  .extra{border:1px solid rgba(212,175,55,.26);border-radius:14px;padding:12px 14px 14px;display:grid;gap:12px;background:#080d0b}
+  .extra .top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .extra .top b{font-size:16px;font-weight:700;line-height:1.25}
+  .extra .in{background:#0d1512}
+  .extra .chip{background:#0d1512}
+  .extra .chip[aria-pressed="true"]{background:#12301f}
+  .x{font:inherit;font-size:14px;font-weight:600;color:#ff9b85;background:none;border:0;cursor:pointer;min-height:44px;padding:0 2px;flex:none}
+  .pick{display:grid;gap:10px}
+
+  .tick{display:flex;gap:13px;align-items:flex-start;cursor:pointer;font-weight:600;line-height:1.35}
+  .tick input{width:26px;height:26px;flex:none;accent-color:#1fc56a}
+  .foot{text-align:center;font-size:14px;color:#8aa395;padding:6px 0 10px}
+  .foot a{color:#9db3a6}
+
+  .bar{
+    position:fixed;left:0;right:0;bottom:0;z-index:5;background:#0b120f;border-top:1px solid rgba(212,175,55,.3);
+    padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+  }
+  .bar>div{max-width:528px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:14px}
+  .bar b{display:block;font-size:22px;line-height:1.1;font-variant-numeric:tabular-nums}
+  .bar span{display:block;font-size:13.5px;color:#a9beb2;line-height:1.35;margin-top:3px}
+  .go{
+    font:inherit;font-size:16px;font-weight:700;color:#04120b;background:#1fc56a;border:0;border-radius:12px;
+    padding:14px 22px;min-height:50px;cursor:pointer;flex:none;
+  }
+  .go[disabled]{opacity:.55;cursor:default}
+  .go.quiet{background:none;color:#e8f3ec;box-shadow:inset 0 0 0 1px rgba(212,175,55,.4)}
+
+  .over{position:fixed;inset:0;z-index:9;background:rgba(2,5,4,.86);display:grid;place-items:center;padding:20px;overflow:auto}
+  .box{background:#0d1512;border:1px solid rgba(31,197,106,.5);border-radius:18px;padding:24px 20px 20px;width:100%;max-width:430px;display:grid;gap:14px}
+  .box h2{font-size:23px}
+  .box p{color:#c9d8cf;font-size:15.5px}
+  .box dl{display:grid;grid-template-columns:auto 1fr;gap:7px 16px;font-size:15px;border-top:1px solid rgba(212,175,55,.16);padding-top:14px}
+  .box dt{color:#9db3a6}
+  .box dd{text-align:right;font-weight:600;overflow-wrap:anywhere}
+  .box.warn{border-color:#d4af37}
+  :focus-visible{outline:2px solid #1fc56a;outline-offset:2px}
+</style>
+</head>
+<body>
+
+<div class="practice" id="practice" hidden>
+  <p>Practice copy. Nothing you enter here is saved. <button type="button" class="link" id="example">Fill in an example</button></p>
+</div>
+
+<header>
+  <img src="icon-192.png" alt="" />
+  <div>
+    <h1>Log a finished job</h1>
+    <p>One entry per car.</p>
+  </div>
+</header>
+
+<main id="form">
+  <div id="resumed" class="foot" hidden>Picked up where you left off. <button type="button" class="link" id="startOver">Start over</button></div>
+
+  <section>
+    <h2>The job</h2>
+    <div class="q" id="q-by"><b>Your name</b><div class="chips" data-k="by"></div></div>
+    <div class="q" id="q-date">
+      <b>What day was the job?</b>
+      <div class="chips" id="dayChips"></div>
+      <input class="in" type="date" id="date" aria-label="Date of the job" hidden />
+    </div>
+    <div class="q" id="q-client"><label for="client">Customer's first and last name</label>
+      <input class="in" id="client" data-t="client" autocomplete="off" autocapitalize="words" />
+      <small>For a member, spell it the same as on the Incentive Form.</small></div>
+    <div class="q" id="q-cell"><label for="cell">Customer's cell number</label>
+      <input class="in" id="cell" data-t="cell" type="tel" inputmode="tel" autocomplete="off" placeholder="816-555-0123" /></div>
+    <div class="q" id="q-vehicle"><label for="vehicle">Year, make and model</label>
+      <input class="in" id="vehicle" data-t="vehicle" autocomplete="off" autocapitalize="words" /></div>
+    <div class="q" id="q-van"><b>Which van?</b><div class="chips half" data-k="van"></div></div>
+  </section>
+
+  <section>
+    <h2>Who worked it</h2>
+    <div class="q" id="q-crew"><b>Tap everyone who worked on it</b><div class="chips" id="crew"></div>
+      <small id="crewNote"></small></div>
+    <div class="q" id="q-hours"><label for="hours">Hours on site</label>
+      <select class="in" id="hours" data-t="hours"></select><small>Per person. Half hours are fine.</small></div>
+  </section>
+
+  <section>
+    <h2>The price</h2>
+    <div class="q" id="q-pkg"><b>Package</b><div class="chips" data-k="pkg"></div></div>
+    <div class="q" id="q-price"><label for="price">Package price</label>
+      <div class="money"><input class="in" id="price" data-t="price" inputmode="decimal" autocomplete="off" /></div>
+      <small>The full price, before upsells, upcharges and discounts. The $50 deposit is already part of it. Never add the tip.</small></div>
+
+    <div class="q" id="q-extras">
+      <b>Upsells</b>
+      <div id="extras" style="display:grid;gap:10px"></div>
+      <button type="button" class="add" id="addExtra">+ Add an upsell</button>
+      <div class="pick" id="picker" hidden><small>Which one?</small><div class="chips" id="pickList"></div>
+        <button type="button" class="link" id="closePick" style="justify-self:start">Never mind</button></div>
+    </div>
+
+    <div class="q" id="q-offered"><b>Did you offer them an upsell?</b><div class="chips half" data-k="offered"></div></div>
+
+    <div class="q"><div class="row"><b>Any upcharge?<small style="font-weight:400;margin-top:2px">Rough car or long drive</small></b><div class="chips" data-k="up"></div></div>
+      <div class="sub" id="s-up" hidden><div class="q" id="q-upAmt"><label for="upAmt">Upcharge amount</label>
+        <div class="money"><input class="in" id="upAmt" data-t="upAmt" inputmode="decimal" autocomplete="off" /></div></div></div></div>
+
+    <div class="q"><div class="row"><b>Any discount or money back?</b><div class="chips" data-k="disc"></div></div>
+      <div class="sub" id="s-disc" hidden>
+        <div class="q" id="q-discWhy"><b>What for?</b><div class="chips" data-k="discWhy"></div></div>
+        <div class="q" id="q-discAmt"><label for="discAmt">How much off?</label>
+          <div class="money"><input class="in" id="discAmt" data-t="discAmt" inputmode="decimal" autocomplete="off" /></div>
+          <small>Just the number. The page takes it off the total for you.</small></div>
+      </div></div>
+  </section>
+
+  <section>
+    <h2>Payment</h2>
+    <div class="q" id="q-deposit"><b>Did they pay the $50 deposit online when they booked?</b><div class="chips half" data-k="deposit"></div></div>
+    <div class="q" id="q-pay"><b>How did they pay today?</b><div class="chips" data-k="pay"></div></div>
+    <div class="q" id="q-checkTo" hidden><b>Who is the check written to?</b><div class="chips half" data-k="checkTo"></div></div>
+    <div class="q"><div class="row"><b>Did they pay two different ways?</b><div class="chips" data-k="two"></div></div>
+      <div class="sub" id="s-two" hidden>
+        <div class="q" id="q-twoAmt"><label for="twoAmt" id="twoLabel">How much was on the first one?</label>
+          <div class="money"><input class="in" id="twoAmt" data-t="twoAmt" inputmode="decimal" autocomplete="off" /></div></div>
+        <div class="q" id="q-pay2"><b id="pay2Label">How did they pay the rest?</b><div class="chips" data-k="pay2"></div></div>
+        <div class="q" id="q-checkTo2" hidden><b>Who is the check written to?</b><div class="chips half" data-k="checkTo2"></div></div>
+      </div></div>
+    <div class="q" id="q-tip"><b>Did they tip?</b><div class="chips half" data-k="tip"></div>
+      <small id="tipUnsure" hidden>No problem. It gets marked so Habib or Ryan can check.</small>
+      <div class="sub" id="s-tip" hidden>
+        <div class="q" id="q-tipAmt"><label for="tipAmt">Tip amount</label>
+          <div class="money"><input class="in" id="tipAmt" data-t="tipAmt" inputmode="decimal" autocomplete="off" /></div></div>
+        <div class="q" id="q-tipHow"><b>How was it paid?</b><div class="chips" data-k="tipHow"></div><small id="tipNote"></small></div>
+      </div></div>
+  </section>
+
+  <section>
+    <h2>Wrap up</h2>
+    <div class="q" id="q-review"><b>Did they leave a Google review?</b><div class="chips half" data-k="review"></div></div>
+    <div class="q"><div class="row"><b>Should we follow up with them?</b><div class="chips" data-k="follow"></div></div>
+      <div class="sub" id="s-follow" hidden><div class="q" id="q-followWhat"><b>About what?</b><div class="chips" data-k="followWhat"></div></div></div></div>
+    <div class="q"><label for="note">Anything else we should know?</label>
+      <textarea class="in" id="note" data-t="note" placeholder="Leave blank if not"></textarea></div>
+    <div class="q" id="q-photos"><label class="tick" for="photos"><input type="checkbox" id="photos" />
+      <span>All before and after photos and videos are in the album</span></label></div>
+  </section>
+
+  <p class="foot"><a id="oldForm" target="_blank" rel="noopener">Page not working? Use the old form</a></p>
+</main>
+
+<div class="bar"><div>
+  <p><b id="total">$0</b><span id="collect"></span></p>
+  <button type="button" class="go" id="submit">Submit job</button>
+</div></div>
+
+<div class="over" id="over" hidden role="dialog" aria-modal="true" aria-labelledby="boxTitle"><div class="box" id="box"></div></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const PRACTICE = !SEND_TO;
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v){ try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+const DRAFT = "matrix-job-draft-2", ME = "matrix-job-me";
+const pad = n => String(n).padStart(2, "0");
+const day = back => { const d = new Date(); d.setDate(d.getDate() - back); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+const newId = () => "J" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const cents = v => Math.round(v * 100) / 100;
+const num = s => { const t = String(s == null ? "" : s).replace(/[$,\s]/g, ""); return /^\d*\.?\d+$|^\d+\.$/.test(t) ? cents(parseFloat(t)) : null; };
+const usd = v => "$" + (cents(v) % 1 ? cents(v).toFixed(2) : cents(v)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+const usdNeg = v => (v < 0 ? "-" : "") + usd(Math.abs(v));
+
+const blank = () => { const me = store.get(ME) || {}; return {
+  id: newId(), by: me.by || null, date: day(0), otherDay: false, client: "", cell: "", vehicle: "", van: me.van || null,
+  crew: [], hours: "", pkg: null, price: "", extras: [], offered: null, up: "no", upAmt: "", disc: "no", discWhy: null, discAmt: "",
+  deposit: null, pay: null, checkTo: null, two: "no", twoAmt: "", pay2: null, checkTo2: null,
+  tip: null, tipAmt: "", tipHow: null, review: null, follow: "no", followWhat: null, note: "", photos: false }; };
+let S = blank(), tried = false, sending = false;
+
+const YN = [["yes", "Yes"], ["no", "No"]], NY = [["no", "No"], ["yes", "Yes"]];
+const same = a => a.map(x => [x, x]);
+const WAYS = [["Card (MO)", "Card MO"], ["Card (KS)", "Card KS"]].concat(same(["Cash", "Venmo", "Check", "Gift card"]));
+const isCard = w => /^Card/.test(w || "");
+const CHECKS = [["biz", "The business"], ["habib", "Habib"]];
+const GROUPS = {
+  by: () => same(LISTS.techs), van: () => same(LISTS.vans),
+  pkg: () => same(LISTS.packages), offered: () => YN, up: () => NY, disc: () => NY, discWhy: () => same(DISCOUNT_WHY),
+  deposit: () => YN, pay: () => WAYS, checkTo: () => CHECKS, two: () => NY, pay2: () => WAYS.filter(w => w[0] !== S.pay && !(isCard(S.pay) && isCard(w[0]))), checkTo2: () => CHECKS,
+  tip: () => [["yes", "Yes"], ["no", "No"], ["unsure", "Not sure"]],
+  tipHow: () => [["payment", "With the payment"], ["split", S.crew.length === 1 ? "Cash, and I kept it" : "Cash, and we split it"], ["drawer", "Cash, left in the drawer"]],
+  review: () => YN, follow: () => NY, followWhat: () => same(LISTS.follow)
+};
+
+function chip(label, on, tap) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "chip"; b.textContent = label; b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.onclick = tap; return b;
+}
+function drawGroup(box) {
+  const k = box.dataset.k;
+  box.replaceChildren(...GROUPS[k]().map(([v, label]) => chip(label, S[k] === v, () => { S[k] = v; picked(k); changed(); })));
+}
+function picked(k) {
+  if (k === "by" || k === "van") store.set(ME, { by: S.by, van: S.van });
+  if (k === "discWhy" && S.discWhy === "Left a review" && !S.discAmt) { S.discAmt = String(REVIEW_OFF); $("discAmt").value = S.discAmt; }
+  if (k === "pay" && (S.pay2 === S.pay || (isCard(S.pay) && isCard(S.pay2)))) S.pay2 = null;
+}
+const crewSold = () => S.extras.some(x => x.who === "crew");
+
+/* The money, worked out once and used by the bar, the checks and what gets sent. */
+function sums() {
+  const v = x => num(x) || 0;
+  const extras = S.extras.reduce((a, x) => a + v(x.price), 0);
+  const up = S.up === "yes" ? v(S.upAmt) : 0, off = S.disc === "yes" ? v(S.discAmt) : 0;
+  const before = cents(v(S.price) + extras + up), total = cents(before - off);
+  const dep = S.deposit === "yes" ? DEPOSIT : 0, tip = S.tip === "yes" ? v(S.tipAmt) : 0;
+  return { extras: cents(extras), up, off, before, total, dep, due: cents(total - dep), tip };
+}
+
+function draw() {
+  document.querySelectorAll("[data-k]").forEach(drawGroup);
+  const other = S.otherDay || (S.date !== day(0) && S.date !== day(1));
+  $("dayChips").replaceChildren(
+    chip("Today", !other && S.date === day(0), () => { S.date = day(0); S.otherDay = false; changed(); }),
+    chip("Yesterday", !other && S.date === day(1), () => { S.date = day(1); S.otherDay = false; changed(); }),
+    chip("Another day", other, () => { S.otherDay = true; changed(); $("date").focus(); }));
+  $("date").hidden = !other; $("date").max = day(0); if ($("date").value !== S.date) $("date").value = S.date;
+
+  $("crew").replaceChildren(...LISTS.techs.map(t => chip(t, S.crew.includes(t), () => {
+    S.crew = S.crew.includes(t) ? S.crew.filter(x => x !== t) : S.crew.concat(t).slice(-2); changed(); })));
+  $("crewNote").textContent = S.crew.length === 1 ? S.crew[0] + " worked it alone. That pays the solo rate." :
+    S.crew.length === 2 ? S.crew.join(" and ") + " worked it together." : "One name if you worked it alone, two if you had a partner.";
+
+  $("s-up").hidden = S.up !== "yes"; $("s-disc").hidden = S.disc !== "yes"; $("s-two").hidden = S.two !== "yes";
+  $("s-tip").hidden = S.tip !== "yes"; $("tipUnsure").hidden = S.tip !== "unsure"; $("s-follow").hidden = S.follow !== "yes";
+  $("q-checkTo").hidden = S.pay !== "Check"; $("q-checkTo2").hidden = S.pay2 !== "Check";
+  $("q-offered").hidden = crewSold();
+  const m = sums(), way = isCard(S.pay) ? "card" : S.pay ? S.pay.toLowerCase() : "first one";
+  $("twoLabel").textContent = "How much was on the " + way + "?";
+  const first = num(S.twoAmt);
+  $("pay2Label").textContent = first !== null && m.due > first ? "How did they pay the other " + usd(m.due - first) + "?" : "How did they pay the rest?";
+  $("tipNote").textContent = S.tipHow === "split" ? "You already have it, so it won't be on your paycheck." :
+    S.tipHow ? "It gets added to your paycheck." : "";
+  $("total").textContent = usdNeg(m.total);
+  $("collect").textContent = !m.before ? "Job total" : "Collected today " + usdNeg(m.due) + (m.tip ? " + " + usd(m.tip) + " tip" : "") + (m.dep ? ". $50 paid online." : "");
+  if (tried) mark(problems());
+}
+
+function drawExtras() {
+  $("extras").replaceChildren(...S.extras.map((x, i) => {
+    const el = document.createElement("div"); el.className = "extra q"; el.id = "q-x" + i;
+    const top = document.createElement("div"); top.className = "top";
+    const name = document.createElement("b"); name.textContent = x.type === "Other" ? "Other upsell" : x.type;
+    const rm = document.createElement("button"); rm.type = "button"; rm.className = "x"; rm.textContent = "Remove";
+    rm.setAttribute("aria-label", "Remove " + x.type); rm.onclick = () => { S.extras.splice(i, 1); drawExtras(); changed(); };
+    top.append(name, rm); el.append(top);
+    if (x.type === "Other") {
+      const n = document.createElement("input"); n.className = "in"; n.id = "xn" + i; n.placeholder = "What was it?"; n.value = x.name || "";
+      n.setAttribute("aria-label", "What was the upsell?"); n.oninput = () => { x.name = n.value; changed(); }; el.append(n);
+    }
+    const m = document.createElement("div"); m.className = "money";
+    const p = document.createElement("input"); p.className = "in"; p.id = "xp" + i; p.inputMode = "decimal"; p.autocomplete = "off"; p.placeholder = "Price"; p.value = x.price;
+    p.setAttribute("aria-label", x.type + " price"); p.oninput = () => { x.price = p.value; changed(); };
+    m.append(p); el.append(m);
+    const who = document.createElement("div"); who.className = "chips half";
+    [["crew", "We sold it"], ["customer", "They booked it"]].forEach(([v, label]) => {
+      const b = chip(label, x.who === v, () => { x.who = v; [...who.children].forEach(c => c.setAttribute("aria-pressed", c === b ? "true" : "false")); changed(); });
+      who.append(b); });
+    el.append(who); return el;
+  }));
+  $("addExtra").textContent = S.extras.length ? "+ Add another upsell" : "+ Add an upsell";
+}
+function openPicker(open) {
+  $("picker").hidden = !open; $("addExtra").hidden = open;
+  if (!open) return;
+  const used = S.extras.map(x => x.type);
+  $("pickList").replaceChildren(...LISTS.extras.filter(t => t === "Other" || !used.includes(t)).map(t => chip(t, false, () => {
+    S.extras.push({ type: t, name: "", price: "", who: null }); openPicker(false); drawExtras(); changed();
+    const i = S.extras.length - 1; ($("xn" + i) || $("xp" + i)).focus(); })));
+}
+
+/* Every problem as [question, message], in the order they appear on the page. */
+function problems() {
+  const p = [], need = (bad, id, msg) => { if (bad) p.push([id, msg]); }, m = sums();
+  need(!S.by, "q-by", "Pick your name.");
+  need(!S.date, "q-date", "Pick the day."); need(S.date > day(0), "q-date", "That day hasn't happened yet.");
+  need(!S.client.trim(), "q-client", "Add the customer's name.");
+  need(!/^1?\d{10}$/.test(S.cell.replace(/\D/g, "")), "q-cell", "Add a 10-digit cell number.");
+  need(!S.vehicle.trim(), "q-vehicle", "Add the vehicle.");
+  need(!S.van, "q-van", "Pick the van.");
+  need(!S.crew.length, "q-crew", "Pick who worked it."); need(!S.hours, "q-hours", "Pick the hours.");
+  need(!S.pkg, "q-pkg", "Pick the package.");
+  need(!(num(S.price) > 0), "q-price", "Add the package price, numbers only.");
+  S.extras.forEach((x, i) => need(num(x.price) === null || !x.who || (x.type === "Other" && !x.name.trim()), "q-x" + i,
+    x.type === "Other" && !x.name.trim() ? "Say what it was." : num(x.price) === null ? "Add the price. Use 0 if it was free." : "Pick who added it."));
+  need(!crewSold() && !S.offered, "q-offered", "Pick Yes or No.");
+  need(S.up === "yes" && !(num(S.upAmt) > 0), "q-upAmt", "Add the amount, numbers only.");
+  if (S.disc === "yes") {
+    need(!S.discWhy, "q-discWhy", "Pick a reason.");
+    need(!(num(S.discAmt) > 0), "q-discAmt", "Add the amount, numbers only.");
+    need(m.off > m.before, "q-discAmt", "That's more than the whole job.");
+  }
+  need(!S.deposit, "q-deposit", "Pick Yes or No."); need(!S.pay, "q-pay", "Pick how they paid.");
+  need(S.pay === "Check" && !S.checkTo, "q-checkTo", "Pick who it's written to.");
+  if (S.two === "yes") {
+    need(!(num(S.twoAmt) > 0), "q-twoAmt", "Add the amount, numbers only.");
+    need(num(S.twoAmt) > 0 && num(S.twoAmt) >= m.due, "q-twoAmt", "That covers the whole " + usdNeg(m.due) + ". Pick No if they paid one way.");
+    need(!S.pay2, "q-pay2", "Pick how they paid the rest.");
+    need(S.pay2 === "Check" && !S.checkTo2, "q-checkTo2", "Pick who it's written to.");
+  }
+  need(!S.tip, "q-tip", "Pick one.");
+  if (S.tip === "yes") { need(!(num(S.tipAmt) > 0), "q-tipAmt", "Add the tip, numbers only."); need(!S.tipHow, "q-tipHow", "Pick how it was paid."); }
+  need(!S.review, "q-review", "Pick Yes or No.");
+  need(S.follow === "yes" && !S.followWhat, "q-followWhat", "Pick one.");
+  need(!S.photos, "q-photos", "Upload them first, then tick this.");
+  return p;
+}
+function mark(list) {
+  document.querySelectorAll(".err").forEach(e => e.remove());
+  document.querySelectorAll(".bad").forEach(e => e.classList.remove("bad"));
+  const seen = {};
+  list.forEach(([id, msg]) => { const q = $(id); if (!q || seen[id]) return; seen[id] = 1; q.classList.add("bad");
+    const e = document.createElement("div"); e.className = "err"; e.textContent = msg; q.append(e); });
+}
+
+function payload(force) {
+  const way = (w, to) => w === "Check" ? (to === "habib" ? "Check (written to Habib)" : "Check (written to bus.)") : w;
+  const m = sums(), two = S.two === "yes";
+  return { kind: "job", id: S.id, force: !!force, by: S.by, date: S.date, client: S.client.trim().replace(/\s+/g, " "), cell: S.cell.trim(),
+    vehicle: S.vehicle.trim(), van: S.van, crew: S.crew.slice(), hours: parseFloat(S.hours), pkg: S.pkg, price: num(S.price),
+    extras: S.extras.map(x => ({ type: x.type, name: x.type === "Other" ? x.name.trim() : "", price: num(x.price), who: x.who })),
+    upcharge: m.up, discount: m.off, discountWhy: m.off ? S.discWhy : "", offered: crewSold() || S.offered === "yes" ? "Yes" : "No",
+    deposit: S.deposit === "yes" ? "Yes" : "No", pay: way(S.pay, S.checkTo), splitAmt: two ? num(S.twoAmt) : 0, payRest: two ? way(S.pay2, S.checkTo2) : "",
+    tip: m.tip, tipHow: S.tip === "yes" ? S.tipHow : S.tip === "unsure" ? "unsure" : "none", review: S.review === "yes" ? "Yes" : "No",
+    follow: S.follow === "yes" ? S.followWhat : "", note: S.note.trim(), photos: S.photos, total: m.total };
+}
+
+const practiceLog = [];
+async function send(body) {
+  if (PRACTICE) {
+    await new Promise(r => setTimeout(r, 500));
+    const hit = practiceLog.find(j => j.date === body.date && j.cell.replace(/\D/g, "").slice(-10) === body.cell.replace(/\D/g, "").slice(-10));
+    if (hit && !body.force) return { ok: false, dup: hit.by };
+    practiceLog.push(body); return { ok: true, job: "MMD-TEST" };
+  }
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 60000);
+  try {   /* text/plain keeps the browser from asking Google's server a question it can't answer */
+    const r = await fetch(SEND_TO, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body), signal: stop.signal });
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+
+function popup(title, text, rows, buttons, warn) {
+  const box = $("box"); box.className = "box" + (warn ? " warn" : "");
+  const h = document.createElement("h2"); h.id = "boxTitle"; h.textContent = title;
+  const p = document.createElement("p"); p.textContent = text; box.replaceChildren(h, p);
+  if (rows.length) { const dl = document.createElement("dl");
+    rows.forEach(([a, b]) => { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = a; dd.textContent = b; dl.append(dt, dd); }); box.append(dl); }
+  buttons.forEach(([label, fn, quiet]) => { const b = document.createElement("button"); b.type = "button"; b.className = "go" + (quiet ? " quiet" : "");
+    b.textContent = label; b.onclick = () => { $("over").hidden = true; fn(); }; box.append(b); });
+  $("over").hidden = false; box.querySelector("button").focus();
+}
+
+async function submit(force) {
+  if (sending) return;
+  tried = true; const bad = problems(); mark(bad);
+  if (bad.length) { $(bad[0][0]).scrollIntoView({ block: "center" }); return; }
+  const body = payload(force === true);
+  sending = true; $("submit").disabled = true; $("submit").textContent = "Sending…";
+  let r; try { r = await send(body); } catch (e) { r = null; }
+  sending = false; $("submit").disabled = false; $("submit").textContent = "Submit job";
+  if (r && r.ok) {
+    const m = sums(), rows = [["Customer", body.client], ["Job total", usd(m.total)], ["Collected today", usd(m.due) + ", " + body.pay + (body.payRest ? " and " + body.payRest : "")]];
+    if (S.tip === "yes") rows.push(["Tip", usd(m.tip)]); if (S.tip === "unsure") rows.push(["Tip", "Not sure, marked to check"]);
+    rows.push(["Crew", body.crew.join(" and ")], ["Job number", r.job]);
+    fresh(); popup(PRACTICE ? "Logged (practice)" : "Job logged", PRACTICE ? "This is what the crew sees. Nothing was saved." : "You're all set.", rows, [["Log another car", () => scrollTo(0, 0)]].concat(PRACTICE ? [] : [["Back to crew page", () => { location.href = "./"; }, true]]));
+  } else if (r && r.dup) {
+    popup("Already logged", r.dup + " already logged a car for this customer on that day. If it's the same car, don't send it again, or it gets counted twice.", [],
+      [["It's the same car, don't send", () => {}], ["It's a second car, send it", () => submit(true), true]], true);
+  } else {
+    popup("It didn't send", (r && r.error ? r.error + " " : "") + "Nothing is lost. Your answers are still here, so check your signal and try again. It won't log twice.", [], [["Try again", () => submit(force)], ["Close", () => {}, true]], true);
+  }
+}
+
+function changed() { draw(); store.set(DRAFT, S); }
+function fill() {
+  document.querySelectorAll("[data-t]").forEach(el => { el.value = S[el.dataset.t] || ""; });
+  $("photos").checked = S.photos; openPicker(false); drawExtras(); draw();
+}
+function fresh() { S = blank(); tried = false; store.set(DRAFT, null); mark([]); $("resumed").hidden = true; fill(); }
+
+/* ---------- start ---------- */
+$("hours").append(new Option("Pick the hours", ""), ...Array.from({ length: 15 }, (_, i) => { const h = 1 + i / 2; return new Option(h + (h === 1 ? " hour" : " hours"), String(h)); }));
+document.querySelectorAll("[data-t]").forEach(el => el.addEventListener("input", () => { S[el.dataset.t] = el.value; changed(); }));
+$("date").addEventListener("change", () => { S.date = $("date").value; changed(); });
+$("photos").addEventListener("change", () => { S.photos = $("photos").checked; changed(); });
+$("addExtra").onclick = () => openPicker(true); $("closePick").onclick = () => openPicker(false);
+$("submit").onclick = () => submit(false); $("startOver").onclick = fresh; $("oldForm").href = OLD_FORM;
+$("practice").hidden = !PRACTICE; if (PRACTICE) $("oldForm").parentElement.hidden = true;
+$("example").onclick = () => { fresh(); Object.assign(S, { by: "Ian", client: "Jamie Example", cell: "816-555-0123", vehicle: "2021 Honda CR-V", van: "Gold Van",
+  crew: ["Ian", "Kaleb"], hours: "2.5", pkg: "Standard", price: "300", disc: "yes", discWhy: "Left a review", discAmt: "10", deposit: "yes", pay: "Card (MO)",
+  tip: "yes", tipAmt: "40", tipHow: "payment", review: "yes", photos: true,
+  extras: [{ type: "Pet Hair Removal", name: "", price: "50", who: "crew" }, { type: "Ceramic Wax", name: "", price: "75", who: "customer" }] }); fill(); };
+
+/* An unsent job comes back if the page was closed halfway. */
+const old = store.get(DRAFT);
+if (old && old.id && (old.client || old.price || (old.extras || []).length)) { S = Object.assign(blank(), old); $("resumed").hidden = false; }
+fill();
+
+/* Names, vans, packages and upsells from the Work Log, kept for next time. The built-in order wins. */
+const useLists = l => { if (!l) return; ["techs", "vans", "packages", "extras", "follow"].forEach(k => { if (Array.isArray(l[k]) && l[k].length)
+  LISTS[k] = LISTS[k].filter(x => l[k].includes(x)).concat(l[k].filter(x => !LISTS[k].includes(x))); }); draw(); };
+if (!PRACTICE) { useLists(store.get("matrix-job-lists"));
+  fetch(SEND_TO + "?lists=1").then(r => r.json()).then(r => { if (r && r.lists) { store.set("matrix-job-lists", r.lists); useLists(r.lists); } }).catch(() => {}); }
+
+self.JOBFORM = { get S() { return S; }, set S(v) { S = v; }, blank, fill, problems, payload, sums, submit, practiceLog };
+}
+</script>
+</body>
+</html>

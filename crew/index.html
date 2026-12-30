@@ -25,7 +25,7 @@
    ============================================================ */
 var TILES = [
   { label: "Job Form",          note: "Log a finished job",        icon: "form",
-    url: "https://docs.google.com/forms/d/e/1FAIpQLSes510WcPqZY1ZyVKu_LAvVZYNd7m5_ki8ykyCAFkV0y3oriQ/viewform" },
+    url: "job.html" },
 
   { label: "Incentive Form",    note: "Log a review or a member",  icon: "award",
     url: "https://docs.google.com/forms/d/e/1FAIpQLSdEZKeqtMqDUwlA9SWYxekakbaB_yrV2ps8V_W4NL_lsZAJMw/viewform" },
@@ -374,7 +374,7 @@ TILES.forEach(function(t){
   } else if (live) {
     el = document.createElement('a');
     el.href = t.url;
-    el.target = '_blank';
+    if (/^https?:/.test(t.url)) el.target = '_blank';   /* our own pages open right here */
     el.rel = 'noopener';
   } else {
     el = document.createElement('div');
