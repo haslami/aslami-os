@@ -73,6 +73,34 @@ var SCHEDULE = {
 
 /* Backup: who covers that day if someone on it can't make it. */
 var BACKUP = { Sat: "Kaleb" };
+
+/* TEXTS TAB: ready-made texts the crew copies and sends word for word.
+   Each group is a situation; its steps are sent in order. "from" says where
+   to send it, "how" is the line telling the crew what to do.
+   Use plain ' and " only: curly quotes and emojis make a text cost more. */
+var TEXTS = [
+  { label: "Customer isn't there",
+    when: "You're done and they can't come look it over. Send these in order, word for word.",
+    steps: [
+      { from: "GoHighLevel", how: "As soon as the vehicle is finished.",
+        text: "Just finished up! You'll receive the pictures of your vehicle from a separate number in just a moment. " +
+              "If everything looks good we'd really appreciate a review to help our Google appear to others as well, " +
+              "and I can knock $10 off your price! https://g.page/r/Cfv-1owHJlJvEBM/review" },
+      { from: "Your phone", how: "Right after. Send your final pictures with this. It's the only thing you send from your own number.",
+        text: "Hello, this is Matrix Mobile Details. Here are the finished photos of your vehicle from today's detail. " +
+              "For any questions, please text our main line at 816-608-7944. Thank you for choosing us!" },
+      { from: "GoHighLevel", how: "When they text back. Make a Square payment link for the final price ($10 less if they left a review) and paste it at the end.",
+        text: "Thank you! Here's a payment link you can pay at, or if there's trouble I can charge the card used for the down payment: " }
+    ] },
+
+  { label: "Ask for a review",
+    when: "They were there but didn't scan the QR code.",
+    steps: [
+      { from: "GoHighLevel", how: "",
+        text: "Thank you for having us out today! If you have a minute, we'd really appreciate a review to help our Google appear to others as well: " +
+              "https://g.page/r/Cfv-1owHJlJvEBM/review" }
+    ] }
+];
 /* ========================= END EDIT ========================= */
 </script>
 
@@ -206,6 +234,19 @@ var BACKUP = { Sat: "Kaleb" };
   .note{font-size:13.5px;color:#8aa395;line-height:1.5;padding:0 2px}
   .note b{color:#e8f3ec;font-weight:600}
 
+  /* ---------- texts ---------- */
+  .step{border-top:1px solid rgba(212,175,55,.12);margin-top:16px;padding-top:15px}
+  .msg{
+    background:#14231b;border-radius:14px;padding:13px 14px;margin-top:13px;
+    font-size:15px;line-height:1.45;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;
+  }
+  .copy{
+    display:block;width:100%;margin-top:12px;font:inherit;font-size:15px;font-weight:700;cursor:pointer;
+    color:#04120b;background:#1fc56a;border:0;border-radius:12px;padding:13px 12px;
+    -webkit-appearance:none;appearance:none;
+  }
+  .copy.done{background:#14231b;color:#1fc56a;box-shadow:inset 0 0 0 1px rgba(31,197,106,.45)}
+
   @media (prefers-reduced-motion: reduce){ .tile{transition:none} .tile:active{transform:none} }
 </style>
 </head>
@@ -222,6 +263,7 @@ var BACKUP = { Sat: "Kaleb" };
 <nav class="tabs" role="tablist" aria-label="Crew page">
   <button type="button" role="tab" id="tab-links" aria-controls="links" aria-selected="true">Links</button>
   <button type="button" role="tab" id="tab-schedule" aria-controls="schedule" aria-selected="false" tabindex="-1">Schedule</button>
+  <button type="button" role="tab" id="tab-texts" aria-controls="texts" aria-selected="false" tabindex="-1">Texts</button>
 </nav>
 
 <section id="links" role="tabpanel" aria-labelledby="tab-links">
@@ -247,6 +289,12 @@ var BACKUP = { Sat: "Kaleb" };
     <div class="bar"><h2>Days off</h2></div>
     <div class="panel offs" id="offs"></div>
     <p class="note" id="rules"></p>
+  </div>
+</section>
+
+<section id="texts" role="tabpanel" aria-labelledby="tab-texts" hidden>
+  <div class="sched">
+    <div id="textList" style="display:grid;gap:14px"></div>
   </div>
 </section>
 
@@ -499,8 +547,52 @@ document.getElementById('weekSeg').onclick = function(e){
   renderSchedule();
 };
 
+/* ---------------- Texts tab ---------------- */
+var textList = document.getElementById('textList');
+textList.innerHTML = TEXTS.map(function(g, i){
+  return '<div class="panel"><p class="big2" style="margin-top:0">' + esc(g.label) + '</p>' +
+    '<p class="sub" style="margin-top:4px">' + esc(g.when) + '</p>' +
+    g.steps.map(function(s, j){
+      return '<div class="step"><p class="eyebrow">' + (g.steps.length > 1 ? (j + 1) + '. ' : '') + esc(s.from) + '</p>' +
+        (s.how ? '<p class="sub" style="margin-top:4px">' + esc(s.how) + '</p>' : '') +
+        '<p class="msg">' + esc(s.text) + '</p>' +
+        '<button type="button" class="copy" data-tx="' + i + '.' + j + '" aria-live="polite">Copy text</button></div>';
+    }).join('') + '</div>';
+}).join('');
+
+// Older phones and in-app browsers don't have the clipboard API.
+function oldCopy(s){
+  var a = document.createElement('textarea'), ok = false;
+  a.value = s; a.readOnly = true;
+  a.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+  document.body.appendChild(a);
+  a.select(); a.setSelectionRange(0, s.length);
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  a.remove();
+  return ok;
+}
+textList.onclick = function(e){
+  var b = e.target.closest('[data-tx]');
+  if (!b) return;
+  var at = b.getAttribute('data-tx').split('.');
+  var s = TEXTS[at[0]].steps[at[1]].text;
+  function say(ok){
+    b.textContent = ok ? 'Copied. Now paste it' : "Didn't copy. Press and hold the text instead";
+    b.classList.toggle('done', ok);
+    clearTimeout(b._t);
+    b._t = setTimeout(function(){ b.textContent = 'Copy text'; b.classList.remove('done'); }, 3500);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(s).then(function(){ say(true); }, function(){ say(oldCopy(s)); });
+  } else say(oldCopy(s));
+};
+
 /* ---------------- Tabs ---------------- */
-var TABS = ['links', 'schedule'];
+var TABS = ['links', 'schedule', 'texts'];
+function tabFromHash(){
+  var n = location.hash.slice(1);
+  return TABS.indexOf(n) > 0 ? n : 'links';
+}
 function showTab(name, keepHash){
   TABS.forEach(function(n){
     var tab = document.getElementById('tab-' + n);
@@ -510,7 +602,7 @@ function showTab(name, keepHash){
   });
   if (name === 'schedule') renderSchedule();
   if (!keepHash && history.replaceState) {
-    history.replaceState(null, '', name === 'schedule' ? '#schedule' : location.pathname + location.search);
+    history.replaceState(null, '', name === 'links' ? location.pathname + location.search : '#' + name);
   }
 }
 TABS.forEach(function(n, i){
@@ -523,12 +615,12 @@ TABS.forEach(function(n, i){
     document.getElementById('tab-' + next).focus();
   };
 });
-window.addEventListener('hashchange', function(){ showTab(location.hash === '#schedule' ? 'schedule' : 'links', true); });
+window.addEventListener('hashchange', function(){ showTab(tabFromHash(), true); });
 // Phones keep a home-screen app open for days — refresh "today" when it comes back.
 document.addEventListener('visibilitychange', function(){
   if (!document.hidden && !document.getElementById('schedule').hidden) renderSchedule();
 });
-showTab(location.hash === '#schedule' ? 'schedule' : 'links', true);
+showTab(tabFromHash(), true);
 </script>
 
 </body>
