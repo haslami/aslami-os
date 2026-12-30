@@ -1217,7 +1217,7 @@ function Dashboard(){
             <Icon name="trendUp" size={24} color={C.green}/>
           </div>
           <div>
-            <div style={{ fontSize:11,fontWeight:600,letterSpacing:'.08em',textTransform:'uppercase',color:C.textDim }}>2026 Total Revenue</div>
+            <div style={{ fontSize:11,fontWeight:600,letterSpacing:'.08em',textTransform:'uppercase',color:C.textDim }}>{(led&&led.book)||2026} Total Revenue</div>
             {editingRev ? (
               <input autoFocus value={revDraft}
                 onChange={e=>setRevDraft(e.target.value)}
@@ -2316,7 +2316,7 @@ function Finance(){
 
   return (
     <div className="fade-in main-pad" style={{ padding:'26px 30px',overflowY:'auto',flex:1 }}>
-      <PageHead title="Finance" sub="Matrix Mobile Details · 2026"/>
+      <PageHead title="Finance" sub={"Matrix Mobile Details · "+((led&&led.book)||2026)}/>
 
       {/* === MATRIX LEDGER — LIVE FINANCE NUMBERS === */}
       {ledStatus==='loading' && (
@@ -2347,7 +2347,7 @@ function Finance(){
         <>
           {/* Year totals, straight off the ledger */}
           <div style={{ display:'flex',alignItems:'center',gap:8,marginBottom:12,flexWrap:'wrap' }}>
-            <h2 style={{ fontSize:15,fontWeight:700 }}>2026 Year to Date</h2>
+            <h2 style={{ fontSize:15,fontWeight:700 }}>{led.book||2026} Year to Date</h2>
             <span style={{ display:'flex',alignItems:'center',gap:5,fontSize:11,color:C.green,background:`${C.green}18`,padding:'2px 9px',borderRadius:20,fontWeight:600 }}>
               <span style={{ width:6,height:6,borderRadius:'50%',background:C.green,flexShrink:0 }}/>
               Live · Matrix Ledger

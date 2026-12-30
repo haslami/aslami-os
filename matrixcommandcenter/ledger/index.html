@@ -226,14 +226,18 @@ const num=v=>{const n=parseFloat(String(v==null?"":v).replace(/[$,\s]/g,""));ret
 
 const DAY=86400000, ANCHOR=Date.UTC(2025,11,29);
 const MN=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-const PERIODS=(()=>{const o=[];for(let i=0;i<27;i++){const s=ANCHOR+i*14*DAY,e=s+13*DAY;
+/* PP01–PP27 are the 2026 book (29 Dec 2025 – 10 Jan 2027), PP28–PP53 the 2027 book
+   (11 Jan 2027 – 9 Jan 2028). The numbers keep counting up because every saved
+   record is filed under them; `book` is what the Year and Months pages add up. */
+const PERIODS=(()=>{const o=[];for(let i=0;i<53;i++){const s=ANCHOR+i*14*DAY,e=s+13*DAY;
   const sd=new Date(s),ed=new Date(e);
-  o.push({id:"PP"+String(i+1).padStart(2,"0"),start:s,end:e,
+  o.push({id:"PP"+String(i+1).padStart(2,"0"),start:s,end:e,book:i<27?2026:2027,
     short:MN[sd.getUTCMonth()]+" "+sd.getUTCDate()+" – "+MN[ed.getUTCMonth()]+" "+ed.getUTCDate(),
     label:"PP"+String(i+1).padStart(2,"0")+"  "+MN[sd.getUTCMonth()]+" "+sd.getUTCDate()+"–"+MN[ed.getUTCMonth()]+" "+ed.getUTCDate()});}
   return o;})();
 const toUTC=iso=>{const p=String(iso).split("-").map(Number);return Date.UTC(p[0],(p[1]||1)-1,p[2]||1);};
 const periodOf=iso=>{const t=toUTC(iso);return PERIODS.find(p=>t>=p.start&&t<=p.end)||null;};
+const bookOf=id=>(PERIODS.find(p=>p.id===id)||PERIODS[0]).book;
 const fmtD=iso=>{const p=String(iso).split("-");return (+p[1])+"/"+(+p[2]);};
 const fmtLong=iso=>{const p=String(iso).split("-");return (+p[2])+" "+MN[(+p[1])-1]+" "+p[0];};
 const todayISO=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");};
@@ -478,8 +482,15 @@ const isoOf=ms=>new Date(ms).toISOString().slice(0,10);
    Year view exactly: a period reads LIVE the moment anything is logged into it,
    and falls back to what the original workbook recorded until then, so the year
    is whole from January rather than from the day this app started. */
-function ledgerSummary(){
-  const rows=PERIODS.map(p=>{
+/* What the Command Center gets: this year's book once anything is logged in it,
+   last year's until then, so January doesn't open on a page of zeros. */
+function currentBook(){
+  const now=(periodOf(todayISO())||{book:2026}).book;
+  return PERIODS.some(p=>p.book===now&&(HISTORY[p.id]||S.jobs.some(j=>j.status==="Completed"&&(periodOf(j.date)||{}).id===p.id)))?now:now-1;
+}
+function ledgerSummary(book){
+  if(!book) book=currentBook();
+  const rows=PERIODS.filter(p=>p.book===book).map(p=>{
     const t=totals(p.id), P=plan(p.id), h=HISTORY[p.id];
     const live=t.jobs>0||t.opex>0;
     /* The old book's "Total Expenses" bundles payroll, payroll tax and owner pay
@@ -514,13 +525,13 @@ function ledgerSummary(){
        the Finance page can say so instead of printing one dishonest total. */
     mixed:liveRows.length>0&&oldRows.length>0, ledger:roll(liveRows), oldBook:roll(oldRows)});
   const cur=periodOf(todayISO());
-  return {v:1, builtAt:Date.now(), savedAt:S.savedAt||0, currentPeriod:cur?cur.id:null,
-    year, periods:rows, monthly:monthlySeries(rows)};
+  return {v:1, book, builtAt:Date.now(), savedAt:S.savedAt||0, currentPeriod:cur?cur.id:null,
+    year, periods:rows, monthly:monthlySeries(rows,book)};
 }
 
 /* Months are exact where the ledger holds job dates, and prorated by day across
    the pay period where the old book is the only source. */
-function monthlySeries(rows){
+function monthlySeries(rows,book){
   /* PP01 opens on 29 Dec 2025 but the book it came from calls that January, and
      so does the Year view. Fold those three days forward rather than putting a
      stray "Dec" bar in front of a 2026 chart. */
@@ -558,7 +569,7 @@ function monthlySeries(rows){
   });
 
   return Object.keys(m).sort().map(k=>{ const b=m[k];
-    return {monthKey:k, month:MN[+k.slice(5,7)-1],
+    return {monthKey:k, month:MN[+k.slice(5,7)-1]+(k.slice(0,4)===String(book)?"":" "+k.slice(0,4)),
       revenue:r2(b.revenue), gen:r2(b.gen), labor:r2(b.labor), opex:r2(b.opex), net:r2(b.net),
       jobs:Math.round(b.jobs), tips:r2(b.tips),
       netPct: b.revenue ? b.net/b.revenue : null,
@@ -630,7 +641,7 @@ function paintSync(){ const el=$("#syncbox"); if(!el) return;
 }
 setInterval(paintSync,30000);   // keep "3 min ago" honest without a re-render
 let toastT=null;
-function toast(m){const el=$("#toast");el.textContent=m;el.style.opacity="1";clearTimeout(toastT);toastT=setTimeout(()=>el.style.opacity="0",2600);}
+function toast(m){const el=$("#toast");el.textContent=m;el.style.opacity="1";clearTimeout(toastT);toastT=setTimeout(()=>el.style.opacity="0",Math.max(2600,m.length*55));}
 
 /* Two-click confirmation. window.confirm/prompt/alert are BLOCKED in the
    artifact sandbox — they return false/null without ever showing anything, so
@@ -1235,8 +1246,8 @@ function plan(p){
 let CUR=(periodOf(todayISO())||PERIODS[15]).id, VIEW="period";
 const TITLES={period:"Pay period",moves:"Money moves",payroll:"Payroll",incent:"Incentives",jobs:"Jobs",gifts:"Gift cards",spend:"Spend",months:"Monthly report",year:"Year",setup:"Setup"};
 function fillPeriods(){
-  $("#periodSel").innerHTML=PERIODS.map(p=>{const t=totals(p.id);
-    return `<option value="${p.id}"${p.id===CUR?" selected":""}>${esc(p.label)}${(t.jobs||t.opex)?"":"  ·  empty"}</option>`;}).join("");
+  $("#periodSel").innerHTML=[2026,2027].map(y=>`<optgroup label="${y}">`+PERIODS.filter(p=>p.book===y).map(p=>{const t=totals(p.id);
+    return `<option value="${p.id}"${p.id===CUR?" selected":""}>${esc(p.label)}${(t.jobs||t.opex)?"":"  ·  empty"}</option>`;}).join("")+"</optgroup>").join("");
 }
 $("#periodSel").addEventListener("change",e=>{CUR=e.target.value;renderAll();});
 $("#btnToday").addEventListener("click",()=>{const p=periodOf(todayISO());
@@ -1712,8 +1723,9 @@ function renderPayroll(){
 
 /* ---- INCENTIVES ---- */
 const INC_SHEET="https://docs.google.com/spreadsheets/d/1Ez9aS0Kbv35VkG5JzvifjZcNSIEkfpTIRnFbbsATMR8/edit";
+const EXPORT_TAB=INC_SHEET+"#gid=1229202600";      // → LEDGER EXPORT
 const INC_PLANS=["Basic (20% off)","Standard (25% off)","Exterior (15% off)"];
-let INCMON=todayISO().slice(0,7), PENDINC=null;
+let INCMON=todayISO().slice(0,7);
 const nameToks=s=>String(s||"").toLowerCase().replace(/[^a-z ]/g," ").split(/\s+/).filter(Boolean);
 /* Loose on purpose: it only ever SUGGESTS a match, and Habib confirms it. The
    crew type "Sarah", "sarah jones" and "Sarah J" for the same person. */
@@ -1795,7 +1807,7 @@ function incDup(x){
 }
 const incTechs=v=>String(v||"").split(/\s*(?:\+|,|&|\/|\band\b)\s*/i).map(s=>s.trim()).filter(Boolean);
 function parseIncImport(txt){
-  const rows=splitRows(txt); if(rows.length<2) return {err:"Paste the header row plus at least one entry."};
+  const rows=Array.isArray(txt)?txt:splitRows(txt); if(rows.length<2) return {err:"Paste the header row plus at least one entry."};
   const head=rows[0].map(nrm);
   const find=(...n)=>{for(const x of n){const i=head.indexOf(nrm(x));if(i>-1)return i;}return -1;};
   const iType=find("type","what are you logging?"), iCust=find("customer","customer on the job","member's name");
@@ -1821,36 +1833,6 @@ function parseIncImport(txt){
       src:ghl?"ghl":"form",status:ghl?"approved":"pending",okAt:ghl?todayISO():undefined});
   }
   return {items:out,warn};
-}
-function previewIncImport(){
-  const res=parseIncImport($("#incPaste").value), box=$("#incPreview");
-  if(res.err){box.innerHTML=`<p class="hint" style="color:var(--neg)">${esc(res.err)}</p>`;return;}
-  const have=new Set(incList().map(x=>x.id)), known=new Set(S.settings.techs.map(t=>t.name));
-  res.items.forEach(x=>{x._in=have.has(x.id); x._unk=x.techs.filter(t=>!known.has(t));});
-  PENDINC=res.items;
-  const fresh=res.items.filter(x=>!x._in).length, unk=[...new Set(res.items.flatMap(x=>x._unk))];
-  box.innerHTML=`<div class="bar" style="margin-top:.8rem"><span class="pill pos">${fresh} new</span>
-      ${res.items.length-fresh?`<span class="pill mut">${res.items.length-fresh} already here</span>`:""}
-      ${unk.length?`<span class="pill neg">unknown name: ${esc(unk.join(", "))}</span>`:""}</div>
-    ${res.warn.length?`<p class="hint">${res.warn.map(esc).join("<br>")}</p>`:""}
-    <div class="scroll" style="margin-top:.5rem;max-height:15rem;overflow-y:auto"><table>
-      <thead><tr><th></th><th>Logged</th><th>Type</th><th>Customer</th><th>Techs</th><th>By</th></tr></thead>
-      <tbody>${res.items.map((x,i)=>`<tr><td><input type="checkbox" data-iimp="${i}" ${x._in?"disabled":"checked"}></td>
-        <td>${esc(fmtD(x.at))}</td><td>${x.type==="review"?"Review":x.type==="booking"?"Code booking":"Membership"}</td><td>${esc(x.customer)}</td>
-        <td>${esc(x.techs.join(" + "))||"—"}${x._unk.length?' <span class="pill neg">?</span>':""}</td><td>${esc(x.by||"—")}</td></tr>`).join("")}
-      </tbody></table></div>
-    <div class="bar"><button class="pri" id="incConfirm">Bring in ticked entries</button>
-      <button class="ghost" id="incCancel">Cancel</button>
-      <span class="hint">Reviews and memberships wait for your OK. Code bookings are GoHighLevel's own record, so they
-        go straight on — each pays once its job is done.</span></div>`;
-  $("#incConfirm").addEventListener("click",()=>{
-    const pick=$$("[data-iimp]").filter(c=>c.checked&&!c.disabled).map(c=>PENDINC[+c.dataset.iimp]);
-    if(!pick.length) return toast("Nothing new ticked.");
-    pick.forEach(x=>{delete x._in;delete x._unk;incList().push(x);});
-    const nb=pick.filter(x=>x.type==="booking").length, ml=autoLinkAll();
-    save(); renderAll(); toast("Brought in "+pick.length+" entr"+(pick.length===1?"y":"ies")+
-      (nb&&nb<pick.length?" — approve the reviews and memberships below.":nb?".":". Approve them below.")+linkedNote(ml));});
-  $("#incCancel").addEventListener("click",()=>{box.innerHTML="";$("#incPaste").value="";});
 }
 function renderIncent(){
   const p=PERIODS.find(x=>x.id===CUR), R=incSet(), L=incList();
@@ -1901,14 +1883,7 @@ function renderIncent(){
       ${kpi("Code bookings",String(books.length),bookWaiting.length?bookWaiting.length+" waiting for the job":"all matched",bookWaiting.length?"cash":"")}
     </div>
 
-    <div class="card"><h2>Bring entries over from the Incentive Log</h2>
-      <p class="sub">The crew log reviews and membership sales on the Incentive form, and GoHighLevel adds a row on its
-        own whenever a customer books online with a tech's code. All of it lands in the
-        <a href="${INC_SHEET}" target="_blank" rel="noopener">Work Log's Incentive Log tab</a>. Select the rows
-        <b>including the header row</b>, copy, paste here. Entries already brought in are skipped.</p>
-      <textarea id="incPaste" rows="3" placeholder="Paste Incentive Log rows here…" style="width:100%"></textarea>
-      <div class="bar"><button class="pri" id="incPrev">Preview</button></div>
-      <div id="incPreview"></div></div>
+    ${importCard()}
 
     <div class="card"><h2>Waiting for your OK</h2>
       <p class="sub">Check a review is really on Google before you approve it. An approved review pays
@@ -2034,7 +2009,7 @@ function renderIncent(){
         <td class="n"><button class="sm ghost" data-iundo="${esc(x.id)}">${x.type==="booking"?"put it back":"back to waiting"}</button></td></tr>`).join("")}</tbody></table></div></details></div>`:""}`;
 
   const find=id=>L.find(x=>x.id===id), jobBy=id=>S.jobs.find(j=>j.id===id);
-  $("#incPrev").addEventListener("click",previewIncImport);
+  wireImport();
   $$("[data-iok]").forEach(b=>b.addEventListener("click",()=>{const x=find(b.dataset.iok); if(!x) return;
     x.status="approved"; x.okAt=todayISO(); if(x.type==="review") x.pp=CUR;
     const ml=x.type==="member"?autoLinkMembers():0;
@@ -2089,12 +2064,7 @@ function renderJobs(){
   const s=S.settings, tn=s.techs.filter(t=>t.active!==false).map(t=>t.name);
   const js=jobsIn(CUR).slice().sort((a,b)=>a.date.localeCompare(b.date));
   $("#v-jobs").innerHTML=`
-    <div class="card"><h2>Bring jobs over from the Work Log</h2>
-      <p class="sub">Select the rows in the Work Log <b>including the header row</b>, copy, paste here. Columns are matched by name, so order doesn't matter.</p>
-      <textarea id="paste" rows="4" placeholder="Paste Work Log rows here…" style="width:100%"></textarea>
-      <div class="bar"><button class="pri" id="doImport">Preview import</button>
-        <span class="hint">Takes <b>JOB REVENUE</b> if present, else Package + Upcharge + Upsells — never the ticket total, so tips stay out of commission.</span></div>
-      <div id="importPreview"></div></div>
+    ${importCard()}
     <div class="card"><h2>Add one by hand</h2>
       <div class="grid">
         <div class="f"><label>Date</label><input id="jd" type="date" value="${esc(todayISO())}"></div>
@@ -2156,8 +2126,9 @@ function renderJobs(){
     S.jobs.push(job);
     const pp=periodOf(d); if(pp) CUR=pp.id; const ml=autoLinkAll();
     save(); fillPeriods(); renderAll(); toast("Job added."+linkedNote(ml));});
-  $("#doImport").addEventListener("click",previewImport);
+  wireImport();
   $$("[data-del]").forEach(b=>b.addEventListener("click",()=>{
+    const d=S.jobs.find(j=>j.id===b.dataset.del); if(d&&d.src) S.jobSkip=(S.jobSkip||[]).concat(d.src);
     S.jobs=S.jobs.filter(j=>j.id!==b.dataset.del); save(); renderAll();}));
 }
 function prevCalc(){
@@ -2179,13 +2150,15 @@ function prevCalc(){
    then splits into "$1" and "055.00", shifting every column after it one to the
    left. Payment lands in the crew field, the job imports as a dollar, and the
    only clue is a warning about an unknown tech. If the paste has any tab in it,
-   it is tab-separated — commas inside it are part of the numbers. */
+   it is tab-separated — commas inside it are part of the numbers.
+   A quote only opens a quoted cell at the very start of it. A note like
+   6" scratch used to swallow every row after it. */
 function splitRows(txt){
   const sep = txt.indexOf("\t")>-1 ? "\t" : ",";
   const rows=[];let row=[],cell="",q=false;
   for(let i=0;i<txt.length;i++){const c=txt[i];
     if(q){if(c==='"'){if(txt[i+1]==='"'){cell+='"';i++;}else q=false;}else cell+=c;}
-    else{if(c==='"')q=true;else if(c===sep){row.push(cell);cell="";}
+    else{if(c==='"'&&cell==="")q=true;else if(c===sep){row.push(cell);cell="";}
       else if(c==="\n"){row.push(cell);rows.push(row);row=[];cell="";}else if(c!=="\r")cell+=c;}}
   row.push(cell);rows.push(row);return rows.filter(r=>r.some(c=>String(c).trim()!==""));}
 const nrm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
@@ -2195,9 +2168,8 @@ function parseDate(s){s=String(s).trim();
   m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if(m){let y=+m[3];if(y<100)y+=2000;return y+"-"+pad(m[1])+"-"+pad(m[2]);}
   const d=new Date(s); if(!isNaN(d)) return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
   return null;}
-let PENDING=null;
 function parseImport(txt){
-  const rows=splitRows(txt); if(rows.length<2) return {err:"Paste the header row plus at least one job."};
+  const rows=Array.isArray(txt)?txt:splitRows(txt); if(rows.length<2) return {err:"Paste the header row plus at least one job."};
   const head=rows[0].map(nrm);
   // Exact header match first; then "starts with", so a Work Log header that
   // spells out its arithmetic — "JOB REVENUE (Package + Upcharge + Upsells)" —
@@ -2219,7 +2191,7 @@ function parseImport(txt){
   if(iRev<0&&iPkg<0&&iTicket>-1) warn.push("No JOB REVENUE or Package $ column — using Ticket Total minus Tip.");
   if(iHrs<0) warn.push("No Hours column — hours will be blank and the wage floor can't be checked.");
   for(let r=1;r<rows.length;r++){
-    const row=rows[r], raw=String(row[iDate]||"").trim(); if(!raw) continue;
+    const row=rows[r], raw=String(row[iDate]||"").trim(); if(!raw||/^no jobs/i.test(raw)) continue;
     const date=parseDate(raw); if(!date){warn.push("Row "+(r+1)+": couldn't read date \""+raw+"\" — skipped.");continue;}
     const tip=iTip>-1?num(row[iTip]):0;
     let price;
@@ -2259,44 +2231,174 @@ function parseImport(txt){
   }
   return {jobs:out,warn};
 }
-function previewImport(){
-  const res=parseImport($("#paste").value), box=$("#importPreview");
+/* ---- ONE PASTE (29 Dec 2026) ------------------------------------------------
+   Jobs and incentives used to be two export tabs, two copies and two paste
+   boxes. The Work Log's → LEDGER EXPORT tab now carries both, side by side, so
+   the whole tab is copied once. This finds each table by its header row and
+   hands it to the reader that already knew it (parseImport / parseIncImport).
+   Side by side, one under the other, or only one of the two all work, and
+   anything above the first header (title, dates, counts) is ignored. */
+function tableKind(cells){
+  const h=cells.map(nrm), has=(...n)=>n.some(x=>h.indexOf(nrm(x))>-1),
+    starts=(...n)=>n.some(x=>h.some(c=>c.indexOf(nrm(x))===0));
+  const inc=has("type","what are you logging?")&&has("customer","customer on the job","member's name");
+  const job=starts("date")&&starts("client","customer")
+    &&starts("job revenue","package","ticket total","tech 1","payment type");
+  return inc&&job?"both":inc?"inc":job?"job":"";
+}
+/* A blank header cell separates two tables standing side by side. So does the
+   "ID, Logged at" pair every incentive table opens with, in case the blank
+   column gets deleted one day. Returns [from, to) column ranges. */
+function headBlocks(row){
+  const out=[]; let s=-1;
+  const close=e=>{ if(s>-1) out.push([s,e]); s=-1; };
+  for(let i=0;i<=row.length;i++){
+    const c=i<row.length?nrm(row[i]):"";
+    if(!c){ close(i); continue; }
+    if(s>-1&&c==="id"&&nrm(row[i+1])==="loggedat") close(i);
+    if(s<0) s=i;
+  }
+  return out;
+}
+function splitTables(txt){
+  const out=[]; let open=[];
+  splitRows(txt).forEach(row=>{
+    const whole=tableKind(row);
+    if(whole){
+      const parts=headBlocks(row).map(b=>({from:b[0],to:b[1],kind:tableKind(row.slice(b[0],b[1]))}))
+        .filter(b=>b.kind==="job"||b.kind==="inc");
+      open=(parts.length>1?parts:[{from:0,to:Infinity,kind:whole}])
+        .map(b=>Object.assign(b,{rows:[row.slice(b.from,b.to)]}));
+      out.push(...open); return;
+    }
+    open.forEach(t=>{ const cells=row.slice(t.from,t.to);
+      if(cells.some(c=>String(c).trim()!=="")) t.rows.push(cells); });
+  });
+  return out;
+}
+function parseEverything(txt){
+  const out={jobs:[],items:[],warn:[]};
+  if(!String(txt||"").trim()) return {err:"Nothing pasted yet."};
+  let tables=splitTables(txt);
+  /* No header it knows: let the job reader try, so its own message shows. */
+  if(!tables.length) tables=[{kind:"job",rows:splitRows(txt)}];
+  if(tables.some(t=>t.kind==="both")) return {err:"The jobs and the incentives ran together. Leave a blank column between them and copy again."};
+  const full=tables.filter(t=>t.rows.length>1), two=new Set(tables.map(t=>t.kind)).size>1;
+  full.forEach(t=>{
+    const r=t.kind==="inc"?parseIncImport(t.rows):parseImport(t.rows), who=two?(t.kind==="inc"?"Incentives: ":"Jobs: "):"";
+    if(r.err){ out.warn.push(who+r.err); return; }
+    out.jobs.push(...(r.jobs||[])); out.items.push(...(r.items||[]));
+    r.warn.forEach(w=>out.warn.push(who+w));
+  });
+  if(!out.jobs.length&&!out.items.length) return {err:out.warn.join(" ")
+    ||"Found the headers, but no jobs or incentives under them. Check the two dates on the export tab."};
+  return out;
+}
+const INC_TYPE={review:"Review",booking:"Code booking",member:"Membership"};
+/* The same card sits on Jobs and on Incentives, so it never matters which screen
+   he pastes into. Everything is looked up inside the card, not by id, because
+   both screens stay in the page at once. */
+function importCard(){
+  const wait=incList().filter(x=>x.status==="pending").length;
+  return `<div class="card impcard"><h2>Bring over jobs and incentives</h2>
+      <p class="sub">Open the Work Log's <a href="${EXPORT_TAB}" target="_blank" rel="noopener" style="color:var(--pos)"><b>→ LEDGER EXPORT</b> tab</a>
+        and check the two dates. Click the blank square in its top-left corner to select the whole tab, copy, and paste here once.
+        The ledger sorts jobs from reviews, memberships and code bookings, and skips anything it already has.</p>
+      <textarea class="impPaste" rows="4" placeholder="Paste the whole → LEDGER EXPORT tab here…" style="width:100%"></textarea>
+      <div class="bar"><button class="pri impLook">Preview import</button>
+        <span class="hint">Pasting only jobs or only incentives still works. Tips stay out of commission.</span></div>
+      <div class="impPreview"></div>
+      ${wait&&VIEW==="jobs"?`<div class="bar"><span class="pill warn">${wait} incentive entr${wait===1?"y":"ies"} waiting for your OK</span>
+        <button class="sm impInc">Open Incentives</button></div>`:""}</div>`;
+}
+function wireImport(){
+  const card=document.querySelector("#v-"+VIEW+" .impcard"); if(!card) return;
+  card.querySelector(".impLook").addEventListener("click",()=>previewAll(card));
+  const go=card.querySelector(".impInc");
+  if(go) go.addEventListener("click",()=>document.querySelector('.nav[data-v="incent"]').click());
+}
+const jobKey=j=>j.date+"|"+String(j.customer).toLowerCase()+"|"+r2(num(j.price));
+function previewAll(card){
+  const paste=card.querySelector(".impPaste"), box=card.querySelector(".impPreview"), res=parseEverything(paste.value);
   if(res.err){box.innerHTML=`<p class="hint" style="color:var(--neg)">${esc(res.err)}</p>`;return;}
-  const known=new Set(S.settings.techs.map(t=>t.name));
-  const seen=new Set(S.jobs.map(j=>j.date+"|"+String(j.customer).toLowerCase()+"|"+r2(num(j.price))));
+  const jobs=res.jobs, items=res.items, known=new Set(S.settings.techs.map(t=>t.name));
+  /* jobs */
   const methods=new Set(S.settings.methods);
-  res.jobs.forEach(j=>{ j._dup=seen.has(j.date+"|"+String(j.customer).toLowerCase()+"|"+r2(num(j.price)));
-    j._unknown=j.techs.filter(t=>!known.has(t));
+  /* Already here? `src` is what the Work Log said when the job came in, so a job
+     whose price or name was corrected in the ledger is still recognised, and one
+     that was deleted here (S.jobSkip) doesn't sneak back in. Jobs from before
+     29 Dec 2026 have no src, so for those the same day + a matching name will do,
+     as long as no other pasted row is that very job. */
+  const here=new Map(), gone=new Set(S.jobSkip||[]);
+  S.jobs.forEach(j=>{ here.set(jobKey(j),j); if(j.src) here.set(j.src,j); });
+  jobs.forEach(j=>{ j._key=jobKey(j); j._dup=here.has(j._key)?"already here":gone.has(j._key)?"you deleted this one":""; });
+  const claimed=new Set(jobs.map(j=>here.get(j._key)).filter(Boolean));
+  /* Two techs logging one job: same day, price, tip, hours and crew under two
+     spellings of the name. Flagged, and left out if its twin is already in. */
+  const sig=j=>[j.date,r2(num(j.price)),r2(num(j.tip)),num(j.hours),j.techs.slice().sort().join("+")].join("|");
+  jobs.forEach(j=>{ if(j._dup) return;
+    const near=S.jobs.find(x=>x.date===j.date&&!claimed.has(x)&&sameName(x.customer,j.customer));
+    if(near){ claimed.add(near); j._dup="already here at "+money0(num(near.price)); return; }
+    const twin=jobs.find(x=>x!==j&&sig(x)===sig(j)&&!sameName(x.customer,j.customer));
+    if(twin){ j._twin="same job as "+twin.customer+"?"; if(here.has(twin._key)) j._dup=j._twin; } });
+  jobs.forEach(j=>{ j._unknown=j.techs.filter(t=>!known.has(t));
     j._badPay=(j.payment&&!methods.has(j.payment))||(j.pay2&&!methods.has(j.pay2.m));
     j._period=(periodOf(j.date)||{}).id||null; });
-  PENDING=res.jobs;
-  const dups=res.jobs.filter(j=>j._dup).length, unk=[...new Set(res.jobs.flatMap(j=>j._unknown))];
-  const badPay=[...new Set(res.jobs.filter(j=>j._badPay).flatMap(j=>[j.payment].concat(j.pay2?[j.pay2.m]:[])).filter(m=>!methods.has(m)))];
-  const noP=res.jobs.filter(j=>!j._period).length;
-  box.innerHTML=`<div class="bar" style="margin-top:.8rem">
-      <span class="pill pos">${res.jobs.length} rows</span>
-      ${dups?`<span class="pill warn">${dups} look like duplicates</span>`:""}
+  const dups=jobs.filter(j=>j._dup).length, unk=[...new Set(jobs.flatMap(j=>j._unknown))];
+  const badPay=[...new Set(jobs.filter(j=>j._badPay).flatMap(j=>[j.payment].concat(j.pay2?[j.pay2.m]:[])).filter(m=>!methods.has(m)))];
+  const noP=jobs.filter(j=>!j._period).length;
+  /* incentives */
+  const have=new Set(incList().map(x=>x.id));
+  items.forEach(x=>{ x._in=have.has(x.id); x._unk=x.techs.filter(t=>!known.has(t)); });
+  const fresh=items.filter(x=>!x._in).length, unkI=[...new Set(items.flatMap(x=>x._unk))];
+  const nothingNew=!fresh&&dups===jobs.length;
+  const title=t=>`<p style="margin:1rem 0 .3rem"><b>${t}</b></p>`;
+  const jobsHtml=jobs.length?title("Jobs")+`<div class="bar">
+      <span class="pill pos">${jobs.length-dups} new</span>
+      ${dups?`<span class="pill mut">${dups} already here</span>`:""}
+      ${jobs.some(j=>j._twin&&!j._dup)?`<span class="pill warn">logged twice? check the marked rows</span>`:""}
       ${unk.length?`<span class="pill neg">unknown tech: ${esc(unk.join(", "))}</span>`:""}
       ${badPay.length?`<span class="pill warn">unknown payment: ${esc(badPay.join(", "))}</span>`:""}
       ${noP?`<span class="pill neg">${noP} outside the calendar</span>`:""}</div>
-    ${res.warn.length?`<p class="hint">${res.warn.map(esc).join("<br>")}</p>`:""}
     <div class="scroll" style="margin-top:.5rem;max-height:15rem;overflow-y:auto"><table>
       <thead><tr><th></th><th>Date</th><th>Customer</th><th class="n">Price</th><th class="n">Tip</th><th>Pay</th><th>Crew</th><th class="n">Hrs</th></tr></thead>
-      <tbody>${res.jobs.map((j,i)=>`<tr><td><input type="checkbox" data-imp="${i}" ${j._dup?"":"checked"}></td>
-        <td>${esc(fmtD(j.date))}</td><td>${esc(j.customer)}</td><td class="n">${money0(j.price)}</td>
+      <tbody>${jobs.map((j,i)=>`<tr><td><input type="checkbox" data-imp="${i}" ${j._dup?"":"checked"}></td>
+        <td>${esc(fmtD(j.date))}</td><td>${esc(j.customer)}${j._dup||j._twin?` <span class="pill ${j._dup==="already here"?"mut":"warn"}">${esc(j._dup||j._twin)}</span>`:""}</td><td class="n">${money0(j.price)}</td>
         <td class="n">${j.tip?money0(j.tip):"—"}</td><td>${j.pay2?esc(j.pay2.m)+" "+money0(j.pay2.a)+" + "+esc(j.payment)+" "+money0(mainAmt(j)):esc(j.payment)}</td>
         <td>${esc(j.techs.join(" + "))||"—"}${j._unknown.length?' <span class="pill neg">?</span>':""}</td>
-        <td class="n">${j.hours||"—"}</td></tr>`).join("")}</tbody></table></div>
-    <div class="bar"><button class="pri" id="confirmImport">Import ticked rows</button>
-      <button class="ghost" id="cancelImport">Cancel</button></div>`;
-  $("#confirmImport").addEventListener("click",()=>{
-    const pick=$$("[data-imp]").filter(c=>c.checked).map(c=>PENDING[+c.dataset.imp]);
-    if(!pick.length) return toast("Nothing ticked.");
-    pick.forEach(j=>{delete j._dup;delete j._unknown;delete j._period;delete j._badPay;S.jobs.push(j);});
-    const f=periodOf(pick[0].date); if(f) CUR=f.id;
-    const ml=autoLinkAll();
-    save(); fillPeriods(); renderAll(); toast("Imported "+pick.length+" job"+(pick.length===1?"":"s")+"."+linkedNote(ml));});
-  $("#cancelImport").addEventListener("click",()=>{box.innerHTML="";$("#paste").value="";});
+        <td class="n">${j.hours||"—"}</td></tr>`).join("")}</tbody></table></div>`:"";
+  const incHtml=items.length?title("Incentives")+`<div class="bar"><span class="pill pos">${fresh} new</span>
+      ${items.length-fresh?`<span class="pill mut">${items.length-fresh} already here</span>`:""}
+      ${unkI.length?`<span class="pill neg">unknown name: ${esc(unkI.join(", "))}</span>`:""}</div>
+    <div class="scroll" style="margin-top:.5rem;max-height:15rem;overflow-y:auto"><table>
+      <thead><tr><th></th><th>Logged</th><th>Type</th><th>Customer</th><th>Techs</th><th>By</th></tr></thead>
+      <tbody>${items.map((x,i)=>`<tr><td><input type="checkbox" data-iimp="${i}" ${x._in?"disabled":"checked"}></td>
+        <td>${esc(fmtD(x.at))}</td><td>${INC_TYPE[x.type]}</td><td>${esc(x.customer)}</td>
+        <td>${esc(x.techs.join(" + "))||"—"}${x._unk.length?' <span class="pill neg">?</span>':""}</td><td>${esc(x.by||"—")}</td></tr>`).join("")}
+      </tbody></table></div>
+    <p class="hint" style="margin-top:.5rem">Reviews and memberships wait for your OK on the Incentives screen. Code bookings are
+      GoHighLevel's own record, so they go straight on, and each pays once its job is done.</p>`:"";
+  box.innerHTML=(res.warn.length?`<p class="hint" style="margin-top:.8rem">${res.warn.map(esc).join("<br>")}</p>`:"")
+    +jobsHtml+incHtml
+    +(nothingNew?`<p class="hint" style="margin-top:.5rem"><b>Nothing new here.</b> The ledger already has all of it.</p>`:"")
+    +`<div class="bar"><button class="pri impGo">Bring in everything ticked</button>
+      <button class="ghost impNo">Cancel</button></div>`;
+  box.querySelector(".impGo").addEventListener("click",()=>{
+    const ticked=k=>[...box.querySelectorAll("["+k+"]")].filter(c=>c.checked&&!c.disabled).map(c=>+c.getAttribute(k));
+    /* Checked again at the last second: another device may have brought the same
+       entries in while this preview sat open. */
+    const now=new Set(incList().map(x=>x.id));
+    const J=ticked("data-imp").map(i=>jobs[i]), I=ticked("data-iimp").map(i=>items[i]).filter(x=>!now.has(x.id));
+    if(!J.length&&!I.length) return toast("Nothing new ticked.");
+    J.forEach(j=>{j.src=j._key;["_key","_dup","_twin","_unknown","_period","_badPay"].forEach(k=>delete j[k]);S.jobs.push(j);});
+    I.forEach(x=>{delete x._in;delete x._unk;incList().push(x);});
+    if(J.length){ const f=periodOf(J[0].date); if(f) CUR=f.id; }
+    const ml=autoLinkAll(), wait=I.filter(x=>x.status==="pending").length;
+    save(); fillPeriods(); renderAll();
+    toast("Brought in "+[J.length?J.length+" job"+(J.length===1?"":"s"):"",
+      I.length?I.length+" incentive entr"+(I.length===1?"y":"ies"):""].filter(Boolean).join(" and ")+"."
+      +(wait?" "+wait+(wait===1?" needs":" need")+" your OK on Incentives.":"")+linkedNote(ml));});
+  box.querySelector(".impNo").addEventListener("click",()=>{box.innerHTML="";paste.value="";});
 }
 
 /* ---- CHASE EXPORT -> SPEND -------------------------------------------------
@@ -2583,9 +2685,9 @@ function renderSpend(){
 
 /* ---- MONTHS ---- */
 function renderMonths(){
-  const sum=ledgerSummary();
+  const book=bookOf(CUR), sum=ledgerSummary(book);
   const ms=sum.monthly, y=sum.year;
-  $("#viewSub").textContent="2026 · revenue and net income by calendar month";
+  $("#viewSub").textContent=book+" · revenue and net income by calendar month";
   if(!ms.length){ $("#v-months").innerHTML=`<div class="card"><div class="empty">Nothing logged yet.</div></div>`; return; }
 
   const best=ms.reduce((a,b)=>b.revenue>a.revenue?b:a);
@@ -2641,7 +2743,7 @@ function renderMonths(){
           <td class="n">${money0(m.opex)}</td>
           <td class="n" style="color:${m.net<0?"var(--neg)":"var(--pos)"}"><b>${money0(m.net)}</b></td>
           <td class="n">${m.netPct!=null?pct(m.netPct):"—"}</td></tr>`).join("")}</tbody>
-        <tfoot><tr><td>2026</td><td class="n">${y.jobs}</td><td class="n">${money0(y.revenue)}</td>
+        <tfoot><tr><td>${book}</td><td class="n">${y.jobs}</td><td class="n">${money0(y.revenue)}</td>
           <td class="n">${money0(y.tips)}</td><td class="n">${money0(y.gen)}</td><td class="n">${money0(y.labor)}</td>
           <td class="n">${pct(y.laborPct)}</td><td class="n">${money0(y.opex)}</td>
           <td class="n"><b>${money0(y.net)}</b></td><td class="n">${pct(y.netPct)}</td></tr></tfoot>
@@ -2660,18 +2762,18 @@ function renderMonths(){
     const L=["Month\tJobs\tRevenue\tTips\tGenerated\tLabor\tSpend\tNet\tMargin"]
       .concat(ms.map(m=>[m.month,m.jobs,m.revenue,m.tips,m.gen,m.labor,m.opex,m.net,
         m.netPct!=null?(m.netPct*100).toFixed(1)+"%":""].join("\t")))
-      .concat(["2026 total\t"+y.jobs+"\t"+y.revenue+"\t"+y.tips+"\t"+y.gen+"\t"+y.labor+"\t"+y.opex+"\t"+y.net]);
+      .concat([book+" total\t"+y.jobs+"\t"+y.revenue+"\t"+y.tips+"\t"+y.gen+"\t"+y.labor+"\t"+y.opex+"\t"+y.net]);
     navigator.clipboard&&navigator.clipboard.writeText(L.join("\n"))
       .then(()=>toast("Copied — paste into a sheet."),()=>toast("Copy blocked."));});
 }
 
 /* ---- YEAR ---- */
 function renderYear(){
-  $("#viewSub").textContent="2026 · year to date";
+  const book=bookOf(CUR); $("#viewSub").textContent=book+" · year to date";
   /* A period is shown from LIVE data once anything is logged into it. Until then
      it falls back to what the original workbook actually recorded, so the year
      is complete from January rather than starting the day the app did. */
-  const rows=PERIODS.map(p=>{const t=totals(p.id),P=plan(p.id),h=HISTORY[p.id];
+  const rows=PERIODS.filter(p=>p.book===book).map(p=>{const t=totals(p.id),P=plan(p.id),h=HISTORY[p.id];
     const live=t.jobs>0||t.opex>0;
     /* The old book's "Total Expenses" bundles payroll, payroll tax and owner pay
        in with everything else. The ledger keeps labor and spend apart, so strip
@@ -2691,6 +2793,7 @@ function renderYear(){
     sav:a.sav+r.toSavings,own:a.own+r.xOwn}),
     {rev:0,lab:0,op:0,net:0,tips:0,hrs:0,jobs:0,cash:0,ks:0,sav:0,own:0});
   Object.keys(y).forEach(k=>y[k]=r2(y[k]));
+  const soldYr=r2(giftCards().reduce((a,c)=>a+(((periodOf(c.date)||{book:2026}).book===book)?num(c.amt):0),0));
   /* The two sources do not measure the same thing: old-book revenue includes
      tips (and Kansas sales tax), ledger revenue excludes them. Never present the
      blend as if it were one clean figure — split it and say so. */
@@ -2737,9 +2840,9 @@ function renderYear(){
       ${kpi("Kansas sales",money0(y.ks),"YTD")}
       ${kpi("Set aside to savings",money0(y.sav),"income + KS sales tax","pos")}
       ${kpi("Hours logged",r2(y.hrs)||"—","across the crew")}
-      ${giftCards().length?kpi("Money in",money0(moneyIn({revenue:y.rev,giftUsed:rows.reduce((a,r)=>a+r.giftUsed,0),giftSold:giftBook().sold})),
+      ${giftCards().length?kpi("Money in",money0(moneyIn({revenue:y.rev,giftUsed:rows.reduce((a,r)=>a+r.giftUsed,0),giftSold:soldYr})),
         "revenue + cards sold − paid by card","cash")
-        +kpi("Gift cards sold",money0(giftBook().sold),money0(giftBook().left)+" still owed as details","cash"):""}
+        +kpi("Gift cards sold",money0(soldYr),money0(giftBook().left)+" still owed as details, all years","cash"):""}
     </div>
     <div class="card"><h2>Net income by pay period</h2>
       <p class="sub">Above the line made money. Hover for the breakdown.</p>
@@ -2758,7 +2861,7 @@ function renderYear(){
           <td class="n">${r.xRev?pct(r.xLab/r.xRev):"—"}</td><td class="n">${r.xOpex?money0(r.xOpex):"—"}</td>
           <td class="n" style="color:${r.xRev?(r.xNet<0?"var(--neg)":"var(--pos)"):"inherit"}">${r.xRev?money0(r.xNet):"—"}</td>
           <td class="n">${r.xRev?pct(r.xNet/r.xRev):"—"}</td><td class="n">${r.toSavings?money0(r.toSavings):"—"}</td></tr>`).join("")}</tbody>
-        <tfoot><tr><td>2026 total</td><td></td><td class="n">${y.jobs}</td><td class="n">${money0(y.rev)}</td>
+        <tfoot><tr><td>${book} total</td><td></td><td class="n">${y.jobs}</td><td class="n">${money0(y.rev)}</td>
           <td class="n">${money0(y.cash)}</td><td class="n">${money0(y.ks)}</td><td class="n">${money0(y.own)}</td>
           <td class="n">${money0(y.lab)}</td><td class="n">${pct(y.rev?y.lab/y.rev:NaN)}</td><td class="n">${money0(y.op)}</td>
           <td class="n">${money0(y.net)}</td><td class="n">${pct(y.rev?y.net/y.rev:NaN)}</td>
