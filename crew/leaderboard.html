@@ -106,7 +106,7 @@ const SOLD_BY_SINCE = "2026-12-30";   // the job form started asking "Who sold i
 const KINDS = [["pay", "Pay period"], ["month", "Month"], ["year", "Year"]];
 const LISTS = [
   { key: "upsells", title: "Upsells sold",    sub: "Sold on the job. Sold it together? Half each.", none: "None yet." },
-  { key: "reviews", title: "Reviews by team", sub: "Google reviews from the jobs you worked together.", none: "None yet." },
+  { key: "reviews", title: "Reviews",         sub: "Google reviews from jobs you were on. Everyone on the job gets one.", none: "None yet." },
   { key: "details", title: "Details sold",    sub: "Customers who booked with your code.", none: "None yet." },
   { key: "members", title: "Members sold",    sub: "Members you signed up and logged.", none: "None yet." }
 ];
@@ -144,7 +144,7 @@ function card(L, R) {
     const list = make("ol");
     people.forEach((p, i) => {
       const v = num(L, p), place = 1 + people.filter(x => num(L, x) > v).length, ahead = people.slice(0, i).reverse().find(x => num(L, x) > v);
-      const li = make("li", v === top ? "first" : v > 0 ? "" : "none"), who = make("b", "", L.key === "reviews" && !p.name.includes("+") ? p.name + ", solo" : p.name);
+      const li = make("li", v === top ? "first" : v > 0 ? "" : "none"), who = make("b", "", p.name);
       if (L.key === "upsells" && v > 0) who.append(make("small", "", (p.count === 1 ? "1 upsell" : p.count + " upsells") + (ahead && !back ? ", " + usd(Math.round((ahead.sold - p.sold) * 100) / 100) + " behind " + ahead.name : "")));
       const bar = make("div", "meter"), fill = make("i"); fill.style.width = (v > 0 ? Math.max(4, v / top * 100) : 0) + "%"; bar.append(fill);
       li.append(make("span", "n", v > 0 ? place : "–"), who, make("strong", "", L.key === "upsells" ? usd(v) : String(v)), bar); list.append(li);
