@@ -7,6 +7,7 @@
 //           Already moved: notes that our texts get there, or puts Google back if they can't.
 //   switch  makes that number the main phone and KEEPS the Google one as the second, so a
 //           later Google text still lands on the same contact.
+//   look    says what "check" would read, and changes nothing. For testing.
 //
 // The post only says which contact to look at. The number comes from the customer's own
 // texts, read here from GoHighLevel, never from the post and never from the AI alone.
@@ -123,15 +124,20 @@ function numbersIn(text) {
   });
 }
 
+// GoHighLevel names a text's type and puts the two numbers on it. The way it stores them, and
+// every text from before December 2026, has only a type number, with the numbers under "meta".
+const isText = (m) => (m.messageType ? /SMS/.test(m.messageType) : m.type === 2);
+const numberOn = (m, side) => tenDigits(m[side] || (m.meta || {})[side]);
+
 // GoHighLevel's messages, in any order -> the facts the rules need, oldest first.
 function readChat(messages) {
   const texts = messages
-    .filter((m) => /SMS/.test(m.messageType || '') && (m.direction === 'inbound' || m.direction === 'outbound'))
+    .filter((m) => isText(m) && (m.direction === 'inbound' || m.direction === 'outbound'))
     .map((m) => {
       const typed = m.direction === 'inbound' ? googleText(m.body) : null;
       return {
         who: m.direction === 'outbound' ? 'us' : typed == null ? 'cell' : 'google',
-        num: tenDigits(m.direction === 'outbound' ? m.to : m.from),
+        num: numberOn(m, m.direction === 'outbound' ? 'to' : 'from'),
         body: typed == null ? String(m.body || '') : typed,
         at: +new Date(m.dateAdded),
         got: GOT_IT.test(m.status || ''),
@@ -415,6 +421,13 @@ async function decide(api, lead, step) {
   return tellTeam(api, lead, 'the move to ' + nice(r.number) + " didn't stick");
 }
 
+// What the rules make of a chat, with nothing saved and nothing sent. `mark` is a remainder:
+// enough to check it against a number we already have, useless for finding one out.
+function look({ chat, onGoogle }) {
+  const r = readCell(chat);
+  return { did: 'only looked', texts: chat.texts.length, google: chat.google.length, typed: r.typed.length, onGoogle, stopped: chat.stopped, why: r.why || '', mark: r.number ? Number(r.number) % 997 : -1 };
+}
+
 const reply = (statusCode, obj) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
 
 exports.handler = async (event) => {
@@ -426,7 +439,7 @@ exports.handler = async (event) => {
   } catch (e) { return reply(400, { ok: false, error: 'not JSON' }); }
   const id = String(body.contact_id || ''), step = String((body.customData || {}).step || 'check');
   if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return reply(400, { ok: false, error: 'no contact' });
-  if (step !== 'check' && step !== 'switch') return reply(400, { ok: false, error: 'unknown step' });
+  if (!['check', 'switch', 'look'].includes(step)) return reply(400, { ok: false, error: 'unknown step' });
   const token = process.env.GHL_TOKEN;
   if (!token) return reply(500, { ok: false, error: 'GHL_TOKEN not configured' });
   try {
@@ -434,6 +447,7 @@ exports.handler = async (event) => {
     for (let go = 1; ; go++) {
       const lead = await load(api, id);
       if (!lead) return reply(403, { ok: false, error: 'contact not found' });
+      if (step === 'look') return reply(200, { ok: true, ...look(lead) });
       try {
         return reply(200, { ok: true, did: await run(api, lead, step) }); // no names or numbers: this address is public
       } catch (e) { if (!e.startOver || go === 4) throw e; }
