@@ -2,7 +2,8 @@
 // The token lives in the GHL_TOKEN environment variable (set in Netlify site settings).
 const GHL_BASE = 'https://services.leadconnectorhq.com';
 
-// Only these read-only endpoints may be proxied — prevents use as an open proxy.
+// Only these read-only endpoints may be proxied — prevents use as an open proxy. google-lead.js
+// needs a key that can read customers' texts, so nothing else may get through here.
 const ALLOWED = [
   '/calendars/events',
   '/calendars/',
@@ -25,7 +26,11 @@ exports.handler = async (event) => {
   const params = event.queryStringParameters || {};
   const ghlpath = params.ghlpath || '';
 
-  if (!ALLOWED.some((p) => ghlpath === p || ghlpath.startsWith(p))) {
+  // Check the address the way it will really be requested: '/contacts/../conversations/' is
+  // a conversations address, not a contacts one. No honest path has an encoded slash.
+  let url;
+  try { url = new URL(GHL_BASE + ghlpath); } catch (e) { url = null; }
+  if (!url || url.origin !== GHL_BASE || /%2f|%5c|%25/i.test(url.pathname) || !ALLOWED.some((p) => url.pathname.startsWith(p))) {
     return { statusCode: 400, headers: CORS, body: 'Path not allowed' };
   }
 
@@ -34,7 +39,6 @@ exports.handler = async (event) => {
     return { statusCode: 500, headers: CORS, body: 'GHL_TOKEN not configured' };
   }
 
-  const url = new URL(GHL_BASE + ghlpath);
   Object.entries(params).forEach(([k, v]) => {
     if (k !== 'ghlpath' && v != null) url.searchParams.set(k, String(v));
   });
