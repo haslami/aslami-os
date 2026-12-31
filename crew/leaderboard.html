@@ -96,12 +96,11 @@ var BOARD_FROM = "https://script.google.com/macros/s/AKfycby5xDAkXpCq9zPwZK1tCOp
 
 <script>
 {
-const $ = id => document.getElementById(id), KEY = "matrix-board-2";
+const $ = id => document.getElementById(id), KEY = "matrix-board-3";
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const usd = v => "$" + (v % 1 ? v.toFixed(2) : String(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const day = iso => MONTHS[+iso.slice(5, 7) - 1].slice(0, 3) + " " + +iso.slice(8);
-const SOLD_BY_SINCE = "2026-12-30";   // the job form started asking "Who sold it?" that day
 
 const KINDS = [["pay", "Pay period"], ["month", "Month"], ["year", "Year"]];
 const LISTS = [
@@ -124,6 +123,12 @@ function button(text, on, pressed) {
 }
 const num = (L, p) => L.key === "upsells" ? p.sold : p.count;
 const any = R => LISTS.some(L => R[L.key].some(p => num(L, p) > 0));
+/* "41% of 78 jobs": out of the jobs that person was on. For upsells it is the jobs they sold something on. */
+function share(p) {
+  if (!(p.jobs > 0)) return back ? "No jobs" : "No jobs yet";
+  const x = Math.min(100, (p.on === undefined ? p.count : p.on) / p.jobs * 100);
+  return (x > 0 && x < 1 ? "Under 1" : Math.round(x)) + "% of " + p.jobs + (p.jobs === 1 ? " job" : " jobs");
+}
 
 function whenRow(R, canGoBack) {
   const row = make("div", "when"), text = make("div");
@@ -145,13 +150,15 @@ function card(L, R) {
     people.forEach((p, i) => {
       const v = num(L, p), place = 1 + people.filter(x => num(L, x) > v).length, ahead = people.slice(0, i).reverse().find(x => num(L, x) > v);
       const li = make("li", v === top ? "first" : v > 0 ? "" : "none"), who = make("b", "", p.name);
+      who.append(make("small", "", share(p)));
       if (L.key === "upsells" && v > 0) who.append(make("small", "", (p.count === 1 ? "1 upsell" : p.count + " upsells") + (ahead && !back ? ", " + usd(Math.round((ahead.sold - p.sold) * 100) / 100) + " behind " + ahead.name : "")));
       const bar = make("div", "meter"), fill = make("i"); fill.style.width = (v > 0 ? Math.max(4, v / top * 100) : 0) + "%"; bar.append(fill);
       li.append(make("span", "n", v > 0 ? place : "–"), who, make("strong", "", L.key === "upsells" ? usd(v) : String(v)), bar); list.append(li);
     });
     box.append(list);
   }
-  if (L.key === "upsells" && R.from < SOLD_BY_SINCE) box.append(make("p", "zero", "Counting started December 30, 2026."));
+  const since = data.since[L.key];
+  if (R.from < since) box.append(make("p", "zero", "Counting started " + day(since) + ", " + since.slice(0, 4) + "."));
   return box;
 }
 
@@ -161,14 +168,14 @@ function draw() {
   $("pick").hidden = false;
   $("pick").replaceChildren(...KINDS.map(k => button(k[1], () => { kind = k[0]; back = false; draw(); }, k[0] === kind)));
   const R = pair[back ? 1 : 0];
-  $("board").replaceChildren(whenRow(R, canGoBack), ...LISTS.map(L => card(L, R)));
+  $("board").replaceChildren(whenRow(R, canGoBack), make("p", "how", "The % is out of the jobs you were on."), ...LISTS.map(L => card(L, R)));
 }
 
 async function load() {
   if (!data) $("board").replaceChildren(note("Loading…", "Getting the latest from the Work Log."));
   try {
     const r = await (await fetch(BOARD_FROM)).json();
-    if (!r.ok || !r.ranges) throw 0;
+    if (!r.ok || !r.ranges || !r.since) throw 0;
     data = r; try { localStorage.setItem(KEY, JSON.stringify(r)); } catch (e) {}
     draw();
   } catch (e) {

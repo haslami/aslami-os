@@ -161,6 +161,7 @@ var TEXTS = [
   .lead li i{font-style:normal;color:#9db3a6;margin-right:auto}
   .lead li strong{font-weight:650}
   .lead li u{text-decoration:none;font-weight:700;color:#e6c65a;min-width:26px;text-align:right;font-variant-numeric:tabular-nums}
+  .lead li s{text-decoration:none;font-size:13px;color:#9db3a6;min-width:36px;text-align:right;font-variant-numeric:tabular-nums}
   .lead li.none strong{font-weight:400;color:#8aa395}
 
   .tile.off{opacity:.34;pointer-events:none}
@@ -416,7 +417,7 @@ sheet.onclick = function(){ sheet.hidden = true; };
    page loaded last fills in the other right away. Shows this pay period. If nobody
    is on the board yet, it shows the month, then the year. */
 var BOARD_FROM = 'https://script.google.com/macros/s/AKfycby5xDAkXpCq9zPwZK1tCOpO9gV-BH2ujCbIU7aBJdCvJzFdhBNebMrurJQz81tL3Ryb/exec?board=1';
-var BOARD_KEY = 'matrix-board-2';
+var BOARD_KEY = 'matrix-board-3';
 var BOARD_ROWS = [['upsells','Upsells'], ['reviews','Reviews'], ['details','Details sold'], ['members','Members']];
 var board = null, boardAt = 0;
 
@@ -425,8 +426,13 @@ function boardBest(key, R){ return R[key].reduce(function(m, p){ return Math.max
 function boardDate(iso, long){
   return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', long ? { month:'long', timeZone:'UTC' } : { month:'short', day:'numeric', timeZone:'UTC' });
 }
-function boardRow(label, who, score){
-  return '<li' + (score ? '' : ' class="none"') + '><i>' + esc(label) + '</i><strong>' + esc(who) + '</strong>' + (score ? '<u>' + esc(score) + '</u>' : '') + '</li>';
+function boardPct(p){   /* out of the jobs that person was on */
+  if (!(p.jobs > 0)) return '';
+  var x = Math.min(100, (p.on === undefined ? p.count : p.on) / p.jobs * 100);
+  return (x > 0 && x < 1 ? '<1' : Math.round(x)) + '%';
+}
+function boardRow(label, who, score, pct){
+  return '<li' + (score ? '' : ' class="none"') + '><i>' + esc(label) + '</i><strong>' + esc(who) + '</strong>' + (score ? '<u>' + esc(score) + '</u><s>' + esc(pct) + '</s>' : '') + '</li>';
 }
 function drawBoard(failed){
   var when = document.getElementById('leadWhen'), list = document.getElementById('leadList');
@@ -447,7 +453,8 @@ function drawBoard(failed){
     if (!(best > 0)) return boardRow(r[1], 'No one yet', '');
     var tops = R[r[0]].filter(function(p){ return boardNum(r[0], p) === best; });
     return boardRow(r[1], tops.length === 1 ? tops[0].name : tops.length + ' tied',
-      r[0] === 'upsells' ? '$' + (best % 1 ? best.toFixed(2) : String(best)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : String(best));
+      r[0] === 'upsells' ? '$' + (best % 1 ? best.toFixed(2) : String(best)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : String(best),
+      tops.length === 1 ? boardPct(tops[0]) : '');
   }).join('');
 }
 function loadBoard(){
