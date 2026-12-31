@@ -22,16 +22,20 @@
 
    QR tiles: add  qr: true  and the tile shows a QR of its link for the
    customer to scan, instead of opening it. qrText is the line under the code.
+
+   The Leaderboard tile has  preview: true  so it is wide and shows who is
+   ahead right now. Take that out to make it a normal small tile again.
    ============================================================ */
 var TILES = [
+  { label: "Leaderboard",       note: "Upsells, reviews, members", icon: "trophy",
+    preview: true,
+    url: "leaderboard.html" },
+
   { label: "Job Form",          note: "Log a finished job",        icon: "form",
     url: "job.html" },
 
   { label: "Incentive Form",    note: "Log a review or a member",  icon: "award",
     url: "https://docs.google.com/forms/d/e/1FAIpQLSdEZKeqtMqDUwlA9SWYxekakbaB_yrV2ps8V_W4NL_lsZAJMw/viewform" },
-
-  { label: "Leaderboard",       note: "Upsells, reviews, members", icon: "trophy",
-    url: "leaderboard.html" },
 
   { label: "Book / Quote",      note: "Prices + book a customer",  icon: "calendar",
     url: "https://links.rapidreachads.com/booking/matrix-mobile-details-booking" },
@@ -145,6 +149,19 @@ var TEXTS = [
   .tile.qr{border-color:rgba(212,175,55,.42);background:#141109}
   .tile.qr .ico{color:#d4af37}
   .tile.qr:active{border-color:#d4af37;background:#1a1509}
+
+  /* the leaderboard tile is wide and shows who is ahead */
+  .tile.lead{grid-column:1/-1;gap:13px;min-height:0}
+  .lead .top{display:flex;align-items:center;gap:11px;margin:0}
+  .lead .top b{display:block}
+  .lead .top small{display:block;font-size:12.5px;color:#8aa395;line-height:1.35;margin-top:2px}
+  .lead .top em{margin-left:auto;font-style:normal;font-size:13.5px;font-weight:600;color:#1fc56a;white-space:nowrap}
+  .lead ul{list-style:none;display:grid;gap:8px;min-height:104px;align-content:start}
+  .lead li{display:flex;align-items:baseline;gap:10px;font-size:15px;line-height:20px}
+  .lead li i{font-style:normal;color:#9db3a6;margin-right:auto}
+  .lead li strong{font-weight:650}
+  .lead li u{text-decoration:none;font-weight:700;color:#e6c65a;min-width:26px;text-align:right;font-variant-numeric:tabular-nums}
+  .lead li.none strong{font-weight:400;color:#8aa395}
 
   .tile.off{opacity:.34;pointer-events:none}
   .tile.off .ico{color:#8aa395}
@@ -366,9 +383,12 @@ function showQr(t){
 TILES.forEach(function(t){
   var live = !!t.url;
   var isQr = !!t.qr && typeof qrcode === 'function';
-  var cls  = 'tile' + (isQr ? ' qr' : '') + (live ? '' : ' off');
-  var body = svg(t.icon) + '<b>' + esc(t.label) + '</b>' +
-             '<span>' + esc(live ? (t.note || '') : 'Ask Habib — not set up yet') + '</span>';
+  var cls  = 'tile' + (isQr ? ' qr' : '') + (t.preview ? ' lead' : '') + (live ? '' : ' off');
+  var body = t.preview
+    ? '<div class="top">' + svg(t.icon) + '<div><b>' + esc(t.label) + '</b><small id="leadWhen"></small></div>' +
+      '<em>See all</em></div><ul id="leadList"></ul>'
+    : svg(t.icon) + '<b>' + esc(t.label) + '</b>' +
+      '<span>' + esc(live ? (t.note || '') : 'Ask Habib — not set up yet') + '</span>';
   var el;
 
   if (live && isQr) {
@@ -390,6 +410,63 @@ TILES.forEach(function(t){
 });
 
 sheet.onclick = function(){ sheet.hidden = true; };
+
+/* ---------------- Leaderboard preview ----------------
+   Same numbers as leaderboard.html, and the same saved copy (KEY), so whichever
+   page loaded last fills in the other right away. Shows this pay period. If nobody
+   is on the board yet, it shows the month, then the year. */
+var BOARD_FROM = 'https://script.google.com/macros/s/AKfycby5xDAkXpCq9zPwZK1tCOpO9gV-BH2ujCbIU7aBJdCvJzFdhBNebMrurJQz81tL3Ryb/exec?board=1';
+var BOARD_KEY = 'matrix-board-2';
+var BOARD_ROWS = [['upsells','Upsells'], ['reviews','Reviews'], ['details','Details sold'], ['members','Members']];
+var board = null, boardAt = 0;
+
+function boardNum(key, p){ return key === 'upsells' ? p.sold : p.count; }
+function boardBest(key, R){ return R[key].reduce(function(m, p){ return Math.max(m, boardNum(key, p)); }, 0); }
+function boardDate(iso, long){
+  return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', long ? { month:'long', timeZone:'UTC' } : { month:'short', day:'numeric', timeZone:'UTC' });
+}
+function boardRow(label, who, score){
+  return '<li' + (score ? '' : ' class="none"') + '><i>' + esc(label) + '</i><strong>' + esc(who) + '</strong>' + (score ? '<u>' + esc(score) + '</u>' : '') + '</li>';
+}
+function drawBoard(failed){
+  var when = document.getElementById('leadWhen'), list = document.getElementById('leadList');
+  if (!when) return;
+  if (!board) {
+    when.textContent = failed ? 'Tap to open it' : 'Loading…';
+    list.innerHTML = BOARD_ROWS.map(function(r){ return boardRow(r[1], '–', ''); }).join('');
+    return;
+  }
+  var now = ['pay','month','year'].map(function(k){ return board.ranges.filter(function(R){ return R.kind === k; })[0]; });
+  var R = now.filter(function(R){ return BOARD_ROWS.some(function(r){ return boardBest(r[0], R) > 0; }); })[0] || now[0];
+  var left = Math.round((Date.parse(R.to) - Date.parse(board.today)) / 864e5);
+  when.textContent = R.kind === 'month' ? 'Leading in ' + boardDate(R.from, true)
+    : R.kind === 'year' ? 'Leading in ' + R.from.slice(0, 4)
+    : boardDate(R.from) + ' to ' + boardDate(R.to) + ', ' + (left === 0 ? 'last day' : left === 1 ? '1 day left' : left + ' days left');
+  list.innerHTML = BOARD_ROWS.map(function(r){
+    var best = boardBest(r[0], R);
+    if (!(best > 0)) return boardRow(r[1], 'No one yet', '');
+    var tops = R[r[0]].filter(function(p){ return boardNum(r[0], p) === best; });
+    return boardRow(r[1], tops.length === 1 ? tops[0].name : tops.length + ' tied',
+      r[0] === 'upsells' ? '$' + (best % 1 ? best.toFixed(2) : String(best)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : String(best));
+  }).join('');
+}
+function loadBoard(){
+  if (!document.getElementById('leadWhen') || Date.now() - boardAt < 6e4) return;
+  boardAt = Date.now();
+  fetch(BOARD_FROM).then(function(r){ return r.json(); }).then(function(r){
+    if (!r.ok || !r.ranges) throw 0;
+    board = r;
+    try { localStorage.setItem(BOARD_KEY, JSON.stringify(r)); } catch (e) {}
+    drawBoard();
+  }).catch(function(){ boardAt = 0; drawBoard(true); });
+}
+try {
+  var oldBoard = JSON.parse(localStorage.getItem(BOARD_KEY)), nowD = new Date();
+  if (oldBoard && oldBoard.ranges && oldBoard.today === nowD.getFullYear() + '-' + ('0' + (nowD.getMonth() + 1)).slice(-2) + '-' + ('0' + nowD.getDate()).slice(-2)) board = oldBoard;
+} catch (e) {}
+drawBoard();
+loadBoard();
+document.addEventListener('visibilitychange', function(){ if (!document.hidden) loadBoard(); });
 
 /* ---------------- Schedule tab ---------------- */
 var DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
