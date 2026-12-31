@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>Upsell leaderboard</title>
+<title>Leaderboard</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <link rel="icon" type="image/png" href="icon-192.png" />
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
@@ -10,9 +10,9 @@
 <meta name="robots" content="noindex, nofollow" />
 
 <script>
-/* The Work Log's address. ?board=1 answers with first names and totals only,
-   added up from the Job Log's "Sold By" column. Who is ranked is set in the
-   Work Log's script (BOARD_SKIP leaves the owners out). */
+/* The Work Log's address. ?board=1 answers with first names and totals only, for
+   this and the last pay period, month and year. What counts, and who is ranked,
+   is set in the Work Log's script (jobPageBoard_, BOARD_SKIP). */
 var BOARD_FROM = "https://script.google.com/macros/s/AKfycby5xDAkXpCq9zPwZK1tCOpO9gV-BH2ujCbIU7aBJdCvJzFdhBNebMrurJQz81tL3Ryb/exec?board=1";
 </script>
 
@@ -33,31 +33,34 @@ var BOARD_FROM = "https://script.google.com/macros/s/AKfycby5xDAkXpCq9zPwZK1tCOp
   header p{font-size:13.5px;color:#8aa395;margin-top:2px}
   main{padding:0 16px;display:grid;gap:14px}
 
-  .pick{display:flex;gap:8px}
+  .pick{display:flex;gap:8px;position:sticky;top:0;z-index:2;background:#06090c;padding:8px 0;margin:-8px 0}
   .pick button{
     flex:1 1 0;font:inherit;font-size:15px;font-weight:600;color:#d5e2da;cursor:pointer;min-height:46px;
     background:#0d1512;border:1px solid rgba(212,175,55,.26);border-radius:12px;-webkit-appearance:none;appearance:none;
   }
   .pick button[aria-pressed="true"]{border-color:#1fc56a;background:#12301f;color:#fff;box-shadow:inset 0 0 0 1px #1fc56a}
 
-  .month{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:4px 2px 0}
-  .month h2{font-size:18px;font-weight:700}
-  .month span{font-size:14px;color:#9db3a6;text-align:right}
-
-  ol{list-style:none;display:grid;gap:10px}
-  li{
-    display:grid;grid-template-columns:34px 1fr auto;column-gap:12px;row-gap:12px;align-items:center;
-    background:#0d1512;border:1px solid rgba(212,175,55,.16);border-radius:16px;padding:16px;
+  .when{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px;min-height:44px}
+  .when h2{font-size:18px;font-weight:700;line-height:1.25}
+  .when p{font-size:14px;color:#9db3a6}
+  .when button{
+    flex:none;font:inherit;font-size:14px;font-weight:600;color:#1fc56a;background:none;border:0;cursor:pointer;
+    min-height:44px;padding:0 4px;-webkit-appearance:none;appearance:none;
   }
-  li .n{font-size:22px;font-weight:700;color:#8aa395;text-align:center;font-variant-numeric:tabular-nums}
-  li b{display:block;font-size:18px;font-weight:700;line-height:1.2}
-  li small{display:block;font-size:13.5px;color:#9db3a6;margin-top:3px}
-  li strong{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
-  li .meter{grid-column:1/-1;height:8px;border-radius:4px;background:#17231d;overflow:hidden}
-  li .meter i{display:block;height:100%;border-radius:4px;background:#1fc56a}
-  li.first{border-color:#d4af37;background:#141109}
+
+  section{background:#0d1512;border:1px solid rgba(212,175,55,.16);border-radius:16px;padding:16px}
+  section h3{font-size:17px;font-weight:700;line-height:1.25}
+  section h3 + p{font-size:13.5px;color:#9db3a6;margin-top:2px}
+  section .zero{font-size:15px;color:#a9beb2;margin-top:12px}
+  ol{list-style:none;display:grid;gap:14px;margin-top:14px}
+  li{display:grid;grid-template-columns:22px 1fr auto;column-gap:10px;row-gap:7px;align-items:baseline}
+  li .n{font-size:16px;font-weight:700;color:#8aa395;font-variant-numeric:tabular-nums}
+  li b{font-size:16px;font-weight:600;line-height:1.25}
+  li small{display:block;font-size:13.5px;font-weight:400;color:#9db3a6;margin-top:2px}
+  li strong{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+  li .meter{grid-column:2/-1;height:6px;border-radius:3px;background:#17231d;overflow:hidden}
+  li .meter i{display:block;height:100%;border-radius:3px;background:#1fc56a}
   li.first .n,li.first strong{color:#e6c65a}
-  li.first .meter{background:#2a2312}
   li.first .meter i{background:#d4af37}
   li.none .n,li.none strong{color:#6f877a}
 
@@ -78,70 +81,94 @@ var BOARD_FROM = "https://script.google.com/macros/s/AKfycby5xDAkXpCq9zPwZK1tCOp
 <header>
   <img src="icon-192.png" alt="" />
   <div>
-    <h1>Upsell leaderboard</h1>
-    <p>Who sold the most on the job.</p>
+    <h1>Leaderboard</h1>
+    <p>Upsells, reviews, details and members.</p>
   </div>
 </header>
 
 <main>
   <div class="pick" id="pick" hidden></div>
   <div id="board" aria-live="polite" style="display:grid;gap:14px"></div>
-  <p class="how">Upsells you sell on the job count. Ones the customer booked ahead don't. Sold it together? You each get half.</p>
   <a class="go" href="job.html">Log a job</a>
+  <a class="go quiet" href="https://docs.google.com/forms/d/e/1FAIpQLSdEZKeqtMqDUwlA9SWYxekakbaB_yrV2ps8V_W4NL_lsZAJMw/viewform">Log a review or a member</a>
   <a class="go quiet" href="./">Back to crew page</a>
 </main>
 
 <script>
 {
-const $ = id => document.getElementById(id), KEY = "matrix-board";
+const $ = id => document.getElementById(id), KEY = "matrix-board-2";
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const usd = v => "$" + (v % 1 ? v.toFixed(2) : String(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-const monthName = key => MONTHS[+key.slice(5, 7) - 1];
-let data = null, shown = 0;
+const day = iso => MONTHS[+iso.slice(5, 7) - 1].slice(0, 3) + " " + +iso.slice(8);
+const SOLD_BY_SINCE = "2026-12-30";   // the job form started asking "Who sold it?" that day
+
+const KINDS = [["pay", "Pay period"], ["month", "Month"], ["year", "Year"]];
+const LISTS = [
+  { key: "upsells", title: "Upsells sold",    sub: "Sold on the job. Sold it together? Half each.", none: "None yet." },
+  { key: "reviews", title: "Reviews by team", sub: "Google reviews from the jobs you worked together.", none: "None yet." },
+  { key: "details", title: "Details sold",    sub: "Customers who booked with your code.", none: "None yet." },
+  { key: "members", title: "Members sold",    sub: "Members you signed up and logged.", none: "None yet." }
+];
+let data = null, kind = "pay", back = false;
 
 function note(title, text, button) {
   const n = make("div", "note"); n.append(make("b", "", title), make("p", "", text));
   if (button) { const b = make("button", "go", button[0]); b.type = "button"; b.style.marginTop = "8px"; b.onclick = button[1]; n.append(b); }
   return n;
 }
-function daysLeft(today) {
-  const [y, m, d] = today.split("-").map(Number), left = new Date(y, m, 0).getDate() - d;
-  return left === 0 ? "Last day" : left === 1 ? "1 day left" : left + " days left";
+function button(text, on, pressed) {
+  const b = make("button", "", text); b.type = "button"; b.onclick = on;
+  if (pressed !== undefined) b.setAttribute("aria-pressed", pressed ? "true" : "false");
+  return b;
+}
+const num = (L, p) => L.key === "upsells" ? p.sold : p.count;
+const any = R => LISTS.some(L => R[L.key].some(p => num(L, p) > 0));
+
+function whenRow(R, canGoBack) {
+  const row = make("div", "when"), text = make("div");
+  text.append(make("h2", "", R.kind === "pay" ? day(R.from) + " to " + day(R.to) : R.kind === "month" ? MONTHS[+R.from.slice(5, 7) - 1] : R.from.slice(0, 4)));
+  const left = Math.round((Date.parse(R.to) - Date.parse(data.today)) / 864e5);
+  text.append(make("p", "", back ? "Final" : R.kind === "year" ? "So far this year" : left === 0 ? "Last day" : left === 1 ? "1 day left" : left + " days left"));
+  row.append(text);
+  if (canGoBack || back) row.append(button(back ? "Back to now" : { pay: "See last period", month: "See last month", year: "See last year" }[R.kind], () => { back = !back; draw(); }));
+  return row;
+}
+
+function card(L, R) {
+  const box = make("section"), people = R[L.key], top = people.length ? num(L, people[0]) : 0;
+  box.append(make("h3", "", L.title), make("p", "", L.sub));
+  if (!(top > 0)) {
+    box.append(make("p", "zero", back ? "None." : L.none));
+  } else {
+    const list = make("ol");
+    people.forEach((p, i) => {
+      const v = num(L, p), place = 1 + people.filter(x => num(L, x) > v).length, ahead = people.slice(0, i).reverse().find(x => num(L, x) > v);
+      const li = make("li", v === top ? "first" : v > 0 ? "" : "none"), who = make("b", "", L.key === "reviews" && !p.name.includes("+") ? p.name + ", solo" : p.name);
+      if (L.key === "upsells" && v > 0) who.append(make("small", "", (p.count === 1 ? "1 upsell" : p.count + " upsells") + (ahead && !back ? ", " + usd(Math.round((ahead.sold - p.sold) * 100) / 100) + " behind " + ahead.name : "")));
+      const bar = make("div", "meter"), fill = make("i"); fill.style.width = (v > 0 ? Math.max(4, v / top * 100) : 0) + "%"; bar.append(fill);
+      li.append(make("span", "n", v > 0 ? place : "–"), who, make("strong", "", L.key === "upsells" ? usd(v) : String(v)), bar); list.append(li);
+    });
+    box.append(list);
+  }
+  if (L.key === "upsells" && R.from < SOLD_BY_SINCE) box.append(make("p", "zero", "Counting started December 30, 2026."));
+  return box;
 }
 
 function draw() {
-  const months = data.months, prev = months[1] && months[1].people.some(p => p.sold > 0);
-  if (!prev) shown = 0;
-  $("pick").hidden = !prev;
-  $("pick").replaceChildren(...months.map((m, i) => { const b = make("button", "", i ? "Last month" : "This month"); b.type = "button";
-    b.setAttribute("aria-pressed", i === shown ? "true" : "false"); b.onclick = () => { shown = i; draw(); }; return b; }));
-
-  const m = months[shown], people = m.people, top = people.length ? people[0].sold : 0;
-  const winners = people.filter(p => top > 0 && p.sold === top).map(p => p.name);
-  const head = make("div", "month"); head.append(make("h2", "", monthName(m.key)));
-  head.append(make("span", "", shown === 0 ? daysLeft(data.today) : (winners.length > 1 ? "Tie: " : "Winner: ") + winners.join(" and ")));
-  if (!(top > 0)) {
-    $("board").replaceChildren(head, note("Nobody's on the board yet", "Sell an upsell, log it on the Job Form, and your name shows up here."));
-    return;
-  }
-  const list = make("ol");
-  people.forEach((p, i) => {
-    const place = 1 + people.filter(x => x.sold > p.sold).length, ahead = i > 0 && people.slice(0, i).reverse().find(x => x.sold > p.sold);
-    const li = make("li", p.sold === top ? "first" : p.sold > 0 ? "" : "none");
-    const who = make("div"); who.append(make("b", "", p.name),
-      make("small", "", (!p.count ? "None yet" : p.count === 1 ? "1 upsell" : p.count + " upsells") + (ahead && p.count ? ", " + usd(Math.round((ahead.sold - p.sold) * 100) / 100) + " behind " + ahead.name : "")));
-    const bar = make("div", "meter"), fill = make("i"); fill.style.width = (p.sold > 0 ? Math.max(4, p.sold / top * 100) : 0) + "%"; bar.append(fill);
-    li.append(make("span", "n", p.sold > 0 ? place : "–"), who, make("strong", "", usd(p.sold)), bar); list.append(li);
-  });
-  $("board").replaceChildren(head, list);
+  const pair = data.ranges.filter(r => r.kind === kind), canGoBack = any(pair[1]);
+  if (!canGoBack) back = false;
+  $("pick").hidden = false;
+  $("pick").replaceChildren(...KINDS.map(k => button(k[1], () => { kind = k[0]; back = false; draw(); }, k[0] === kind)));
+  const R = pair[back ? 1 : 0];
+  $("board").replaceChildren(whenRow(R, canGoBack), ...LISTS.map(L => card(L, R)));
 }
 
 async function load() {
   if (!data) $("board").replaceChildren(note("Loading…", "Getting the latest from the Work Log."));
   try {
     const r = await (await fetch(BOARD_FROM)).json();
-    if (!r.ok || !r.months) throw 0;
+    if (!r.ok || !r.ranges) throw 0;
     data = r; try { localStorage.setItem(KEY, JSON.stringify(r)); } catch (e) {}
     draw();
   } catch (e) {
@@ -149,9 +176,9 @@ async function load() {
   }
 }
 
-/* Show the last one we saw right away, as long as it's still the same month. */
+/* Show the last one we saw right away, as long as it's from today. */
 try { const old = JSON.parse(localStorage.getItem(KEY)), d = new Date();
-  if (old && old.months && old.months[0].key === d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0")) { data = old; draw(); } } catch (e) {}
+  if (old && old.ranges && old.today === d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0")) { data = old; draw(); } } catch (e) {}
 load();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 }
