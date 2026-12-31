@@ -304,6 +304,8 @@ function picked(k) {
   if (k === "pay" && (S.pay2 === S.pay || (isCard(S.pay) && isCard(S.pay2)))) S.pay2 = null;
 }
 const crewSold = () => S.extras.some(x => x.who === "crew");
+/* Who gets the credit for an upsell: a name, "both", or "" when it isn't picked yet or the customer booked it. */
+const sellerOf = x => x.who !== "crew" ? "" : S.crew.length === 1 ? S.crew[0] : x.seller || "";
 
 /* The money, worked out once and used by the bar, the checks and what gets sent. */
 function sums() {
@@ -325,7 +327,9 @@ function draw() {
   $("date").hidden = !other; $("date").max = day(0); if ($("date").value !== S.date) $("date").value = S.date;
 
   $("crew").replaceChildren(...LISTS.techs.map(t => chip(t, S.crew.includes(t), () => {
-    S.crew = S.crew.includes(t) ? S.crew.filter(x => x !== t) : S.crew.concat(t).slice(-2); changed(); })));
+    S.crew = S.crew.includes(t) ? S.crew.filter(x => x !== t) : S.crew.concat(t).slice(-2);
+    S.extras.forEach(x => { if (x.seller && x.seller !== "both" && !S.crew.includes(x.seller)) x.seller = null; });
+    drawExtras(); changed(); })));
   $("crewNote").textContent = S.crew.length === 1 ? S.crew[0] + " worked it alone. That pays the solo rate." :
     S.crew.length === 2 ? S.crew.join(" and ") + " worked it together." : "One name if you worked it alone, two if you had a partner.";
 
@@ -362,9 +366,15 @@ function drawExtras() {
     m.append(p); el.append(m);
     const who = document.createElement("div"); who.className = "chips half";
     [["crew", "We sold it"], ["customer", "They booked it"]].forEach(([v, label]) => {
-      const b = chip(label, x.who === v, () => { x.who = v; [...who.children].forEach(c => c.setAttribute("aria-pressed", c === b ? "true" : "false")); changed(); });
-      who.append(b); });
-    el.append(who); return el;
+      who.append(chip(label, x.who === v, () => { x.who = v; if (v !== "crew") x.seller = null; drawExtras(); changed(); })); });
+    el.append(who);
+    if (x.who === "crew" && S.crew.length === 2) {
+      const q = document.createElement("b"); q.textContent = "Who sold it?"; q.style.fontWeight = 650;
+      const by = document.createElement("div"); by.className = "chips half"; by.dataset.seller = i;
+      S.crew.map(n => [n, n]).concat([["both", "Both"]]).forEach(([v, label]) => by.append(chip(label, x.seller === v, () => { x.seller = v; drawExtras(); changed(); })));
+      el.append(q, by);
+    }
+    return el;
   }));
   $("addExtra").textContent = S.extras.length ? "+ Add another upsell" : "+ Add an upsell";
 }
@@ -373,7 +383,7 @@ function openPicker(open) {
   if (!open) return;
   const used = S.extras.map(x => x.type);
   $("pickList").replaceChildren(...LISTS.extras.filter(t => t === "Other" || !used.includes(t)).map(t => chip(t, false, () => {
-    S.extras.push({ type: t, name: "", price: "", who: null }); openPicker(false); drawExtras(); changed();
+    S.extras.push({ type: t, name: "", price: "", who: null, seller: null }); openPicker(false); drawExtras(); changed();
     const i = S.extras.length - 1; ($("xn" + i) || $("xp" + i)).focus(); })));
 }
 
@@ -389,8 +399,8 @@ function problems() {
   need(!S.crew.length, "q-crew", "Pick who worked it."); need(!S.hours, "q-hours", "Pick the hours.");
   need(!S.pkg, "q-pkg", "Pick the package.");
   need(!(num(S.price) > 0), "q-price", "Add the package price, numbers only.");
-  S.extras.forEach((x, i) => need(num(x.price) === null || !x.who || (x.type === "Other" && !x.name.trim()), "q-x" + i,
-    x.type === "Other" && !x.name.trim() ? "Say what it was." : num(x.price) === null ? "Add the price. Use 0 if it was free." : "Pick who added it."));
+  S.extras.forEach((x, i) => need(num(x.price) === null || !x.who || (x.who === "crew" && S.crew.length === 2 && !x.seller) || (x.type === "Other" && !x.name.trim()), "q-x" + i,
+    x.type === "Other" && !x.name.trim() ? "Say what it was." : num(x.price) === null ? "Add the price. Use 0 if it was free." : !x.who ? "Pick who added it." : "Pick who sold it."));
   need(!crewSold() && !S.offered, "q-offered", "Pick Yes or No.");
   need(S.up === "yes" && !(num(S.upAmt) > 0), "q-upAmt", "Add the amount, numbers only.");
   if (S.disc === "yes") {
@@ -426,7 +436,7 @@ function payload(force) {
   const m = sums(), two = S.two === "yes";
   return { kind: "job", id: S.id, force: !!force, by: S.by, date: S.date, client: S.client.trim().replace(/\s+/g, " "), cell: S.cell.trim(),
     vehicle: S.vehicle.trim(), van: S.van, crew: S.crew.slice(), hours: parseFloat(S.hours), pkg: S.pkg, price: num(S.price),
-    extras: S.extras.map(x => ({ type: x.type, name: x.type === "Other" ? x.name.trim() : "", price: num(x.price), who: x.who })),
+    extras: S.extras.map(x => ({ type: x.type, name: x.type === "Other" ? x.name.trim() : "", price: num(x.price), who: x.who, seller: sellerOf(x) })),
     upcharge: m.up, discount: m.off, discountWhy: m.off ? S.discWhy : "", offered: crewSold() || S.offered === "yes" ? "Yes" : "No",
     deposit: S.deposit === "yes" ? "Yes" : "No", pay: way(S.pay, S.checkTo), splitAmt: two ? num(S.twoAmt) : 0, payRest: two ? way(S.pay2, S.checkTo2) : "",
     tip: m.tip, tipHow: S.tip === "yes" ? S.tipHow : S.tip === "unsure" ? "unsure" : "none", review: S.review === "yes" ? "Yes" : "No",
@@ -470,6 +480,8 @@ async function submit(force) {
   if (r && r.ok) {
     const m = sums(), rows = [["Customer", body.client], ["Job total", usd(m.total)], ["Collected today", usd(m.due) + ", " + body.pay + (body.payRest ? " and " + body.payRest : "")]];
     if (S.tip === "yes") rows.push(["Tip", usd(m.tip)]); if (S.tip === "unsure") rows.push(["Tip", "Not sure, marked to check"]);
+    const sold = {}; body.extras.forEach(x => { if (x.seller) (x.seller === "both" ? body.crew : [x.seller]).forEach(n => { sold[n] = (sold[n] || 0) + x.price / (x.seller === "both" ? 2 : 1); }); });
+    const names = Object.keys(sold).filter(n => sold[n] > 0); if (names.length) rows.push(["Upsells sold", names.map(n => n + " " + usd(sold[n])).join(", ")]);
     rows.push(["Crew", body.crew.join(" and ")], ["Job number", r.job]);
     fresh(); popup(PRACTICE ? "Logged (practice)" : "Job logged", PRACTICE ? "This is what the crew sees. Nothing was saved." : "You're all set.", rows, [["Log another car", () => scrollTo(0, 0)]].concat(PRACTICE ? [] : [["Back to crew page", () => { location.href = "./"; }, true]]));
   } else if (r && r.dup) {
@@ -498,7 +510,7 @@ $("practice").hidden = !PRACTICE; if (PRACTICE) $("oldForm").parentElement.hidde
 $("example").onclick = () => { fresh(); Object.assign(S, { by: "Ian", client: "Jamie Example", cell: "816-555-0123", vehicle: "2021 Honda CR-V", van: "Gold Van",
   crew: ["Ian", "Kaleb"], hours: "2.5", pkg: "Standard", price: "300", disc: "yes", discWhy: "Left a review", discAmt: "10", deposit: "yes", pay: "Card (MO)",
   tip: "yes", tipAmt: "40", tipHow: "payment", review: "yes", photos: true,
-  extras: [{ type: "Pet Hair Removal", name: "", price: "50", who: "crew" }, { type: "Ceramic Wax", name: "", price: "75", who: "customer" }] }); fill(); };
+  extras: [{ type: "Pet Hair Removal", name: "", price: "50", who: "crew", seller: "Ian" }, { type: "Ceramic Wax", name: "", price: "75", who: "customer" }] }); fill(); };
 
 /* An unsent job comes back if the page was closed halfway. */
 const old = store.get(DRAFT);
