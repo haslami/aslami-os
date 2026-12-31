@@ -14,7 +14,12 @@
 const GHL = 'https://services.leadconnectorhq.com';
 const LOCATION = '4oujU1ql0szJ60pb1xzk';
 const OUR_LINE = '8166087944';
-const FIELD = { cell: 'trNAXST5pjNbQy4CmH5m', google: 'IvXkdTnD9k5halrFnd4N', status: 'WIBkVD9n98huugAuVmap' };
+const FIELD = { cell: 'trNAXST5pjNbQy4CmH5m', google: 'IvXkdTnD9k5halrFnd4N', status: 'WIBkVD9n98huugAuVmap', step: 'fP7M96jBCRLTJOSlupQZ' };
+// The status says what's going on, for people. GoHighLevel's automations can only start on a
+// field changing to one exact word, so each status sets a step word for them too.
+const STEPS = { Moving: 'Move', Texting: 'Say hi', Check: 'Tell the team', Back: 'Ask again', On: 'Done', Moved: 'Done' };
+const stepFor = (status) => STEPS[(/^\w+/.exec(status) || [''])[0]] || '';
+const OPEN = /^(?:Moving|Texting) /; // a move that isn't settled yet; the double check repeats while it is
 
 // ---- Reading the chat. No network in this part: same texts in, same answer out. ----
 
@@ -59,6 +64,7 @@ const ASKED_NUMBER = /\b(?:cell|mobile|phone|number|digits?)\b[^.!?]{0,90}\?|\b(
 const ASKED_HERS = /\b(?:his|her|their)\s+(?:[\w-]+\s+){0,2}(?:number|cell|phone|mobile)\b/i;
 const ASKED_NAME = /\b(?:[Nn]umber|[Cc]ell|[Pp]hone|[Mm]obile)\s+for\s+(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|(?:Matrix|Google|You|Your|The|This|Our|Us|A|An)\b)[A-Z][a-z]+/;
 const FIX = /\b(?:sorry|typo|oops|whoops|my bad|meant|should|correction|wrong|mistyped|messed up|instead|actually|not|better|best|new|use|rather|prefer)\b|\*/i;
+const TAKES_BACK = /\b(?:sorry|typo|oops|whoops|my bad|meant|mistyped|messed up|wrong (?:number|digit|one)|correction|instead)\b/i;
 const PART_FIX = /\b(?:typo|oops|whoops|meant|mistyped|wrong (?:number|digit|one)|last (?:four|4|two|2|digits?)|should (?:be|end)|ends? (?:in|with)|(?:not|isn['\u2019]?t) my number|correction)\b|\*\s?\d|\d\s?\*/i;
 const PHONE_ISH = /\b(?:number|cell|phone|digits?)\b|(?:^|[^\d$:.])(?!(?:19|20)\d\d(?!\d))(?:\d{3}[ .-]?)?\d{4}(?![\d:])/i;
 
@@ -168,6 +174,8 @@ function readCell(chat) {
     all.forEach((x) => { if (!typed.includes(x.n)) typed.push(x.n); });
     const askedYours = ASKED_YOURS.test(asked), askedAgain = ASKED_NUMBER.test(asked);
     const askedOther = !askedYours && (ASKED_HERS.test(asked) || ASKED_NAME.test(asked));
+    // A later number only takes over when they're fixing the first one, we asked again, or they call it theirs.
+    const takesOver = (x) => x.n !== pick.n && (FIX.test(t.body) || askedAgain || (x.mine && !pick.mine));
     const ok = all.filter((x) => {
       const bad = chat.bad.get(x.n);
       const why = bad ? bad.why
@@ -177,6 +185,8 @@ function readCell(chat) {
               : gift ? 'may be for a gift, so it might not be theirs' : doubted.get(x.n) || '';
       if (!why) return true;
       if (!bad) doubted.set(x.n, why);
+      // They swapped the first number for one we can't use: don't fall back to the first.
+      if (pick && x.n !== pick.n && (bad ? takesOver(x) : TAKES_BACK.test(t.body))) pick = null;
       if (!pick) doubt = { why, maybe: x.n, bad: Boolean(bad), again: Boolean(bad && t.at > bad.at) };
       return false;
     });
@@ -185,8 +195,7 @@ function readCell(chat) {
       if (!pick) doubt = { why: 'is one of two numbers they gave', maybe: sure[0].n };
     } else if (sure.length === 1) {
       const x = sure[0];
-      // A later number only takes over when they're fixing the first one, we asked again, or they call it theirs.
-      if (!pick || (x.n !== pick.n && (FIX.test(t.body) || askedAgain || (x.mine && !pick.mine)))) { pick = x; doubt = null; }
+      if (!pick || takesOver(x)) { pick = x; doubt = null; }
     } else if (pick && !all.length && PART_FIX.test(t.body) && PHONE_ISH.test(plain(t.body))) {
       doubt = { why: 'may have a typo, they wrote back about it', maybe: pick.n };
       pick = null;
@@ -203,8 +212,10 @@ function readCell(chat) {
 const nice = (n) => '(' + n.slice(0, 3) + ') ' + n.slice(3, 6) + '-' + n.slice(6);
 const clock = (ms) => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ');
 const within = (minutes, status) => Array.from({ length: minutes + 1 }, (_, k) => clock(Date.now() - k * 60000)).some((c) => status.endsWith(c));
+const pause = (ms) => new Promise((go) => setTimeout(go, ms));
 const field = (contact, key) => String(((contact.customFields || []).find((f) => f.id === FIELD[key]) || {}).value || '');
 const seconds = (contact, ...drop) => (contact.additionalPhones || []).filter((p) => p && p.phone && !drop.includes(tenDigits(p.phone)));
+const numbers = (contact) => [tenDigits(contact.phone), ...seconds(contact).map((p) => tenDigits(p.phone)).sort()].join();
 
 function caller(token) {
   return async (method, path, data) => {
@@ -220,7 +231,7 @@ function caller(token) {
       const r = await fetch(url, ask);
       if (r.ok) return r.json();
       if (tries === 3 || (r.status !== 429 && r.status < 500)) throw Object.assign(new Error('GoHighLevel said ' + r.status), { status: r.status });
-      await new Promise((go) => setTimeout(go, tries * 500));
+      await pause(tries * 500);
     }
   };
 }
@@ -244,7 +255,7 @@ async function load(api, id) {
   const chat = readChat(messages), main = tenDigits(contact.phone), sms = (contact.dndSettings || {}).SMS || {};
   const onGoogle = !main || chat.google.includes(main), last = (chat.sent[main] || []).slice(-1)[0];
   return {
-    contact, chat, main, onGoogle, status: field(contact, 'status'),
+    contact, chat, main, onGoogle, numbers: numbers(contact), status: field(contact, 'status'), step: field(contact, 'step'),
     // One text that can't be delivered makes GoHighLevel block ALL texts to the contact, the
     // Google ones too. We undo only that, never a customer's own STOP.
     blocked: sms.status === 'active' && /TWILIO_ERROR/i.test(sms.message || ''),
@@ -255,7 +266,17 @@ async function load(api, id) {
 // Saves our fields and, when `phones` is given, the whole phone list: the first is the main
 // one. GoHighLevel replaces the list, so every number that should stay has to be in it.
 async function save(api, lead, fields, phones) {
-  const change = {};
+  const path = '/contacts/' + lead.contact.id, change = {};
+  // Two checks can land in the same second, and people edit contacts too. If anything we decided
+  // on has changed since we read it, start over (see the handler) instead of saving on top of it.
+  const { contact: now } = await api('GET', path);
+  if (numbers(now) !== lead.numbers || field(now, 'status') !== lead.status || field(now, 'step') !== lead.step) {
+    throw Object.assign(new Error('changed while we were reading'), { startOver: true });
+  }
+  const word = fields.status && fields.status !== lead.status ? stepFor(fields.status) : fields.step;
+  // The same word twice isn't a change and would start nothing, so blank it here and set it right after.
+  const twice = Boolean(word) && word === lead.step;
+  if (word !== undefined) fields = { ...fields, step: twice ? '' : word };
   if (Object.keys(fields).length) change.customFields = Object.entries(fields).map(([k, v]) => ({ id: FIELD[k], fieldValue: v }));
   if (phones) {
     const list = phones.map((p) => (typeof p === 'string' ? { phone: p[0] === '+' ? p : '+1' + p } : p));
@@ -263,8 +284,17 @@ async function save(api, lead, fields, phones) {
     change.additionalPhones = list.slice(1, 11).map(({ phone, phoneLabel }) => (phoneLabel ? { phone, phoneLabel } : { phone }));
   }
   if (lead.blocked && (phones || lead.mainWorks)) change.dndSettings = { SMS: { status: 'inactive', message: '', code: '' } };
-  await api('PUT', '/contacts/' + lead.contact.id, change);
-  if (change.dndSettings) lead.blocked = false;
+  await api('PUT', path, change);
+  if (twice) await api('PUT', path, { customFields: [{ id: FIELD.step, fieldValue: word }] });
+  Object.assign(lead, fields.status && { status: fields.status }, word !== undefined && { step: word }, phones && { main: tenDigits(change.phone), numbers: numbers(change) }, change.dndSettings && { blocked: false });
+}
+
+// False when GoHighLevel won't take a number: another contact has it, or it isn't a real one.
+async function trySave(api, lead, fields, phones) {
+  try { await save(api, lead, fields, phones); return true; } catch (e) {
+    if (e.status === 400 || e.status === 422) return false;
+    throw e;
+  }
 }
 
 async function tellTeam(api, lead, why) {
@@ -272,13 +302,16 @@ async function tellTeam(api, lead, why) {
   return 'told the team';
 }
 
+// Google's number is the main one again (or still). The list is written even when it looks right
+// already: another check may have moved it in the same second.
 async function backToGoogle(api, lead, why) {
-  const g = lead.chat.google[0], bad = lead.chat.bad.get(lead.main), rest = seconds(lead.contact, g, lead.main);
-  // A number that can't get texts may still ring, so it stays on the contact. A stranger's doesn't.
-  if (bad && bad.why !== 'says wrong number') rest.push(lead.main);
-  const fields = bad ? { cell: '', status: 'Back to Google: ' + nice(lead.main) + ' ' + bad.why } : { status: 'Check: ' + why };
-  await save(api, lead, fields, [g, ...rest]);
-  return 'back to Google';
+  const { contact, chat, main, onGoogle } = lead, g = chat.google[0], bad = onGoogle ? null : chat.bad.get(main);
+  const rest = seconds(contact, g, main);
+  // An older Google number stays on the contact. So does one that can't get texts: it may still ring. A stranger's doesn't.
+  if (main && main !== g && (onGoogle || (bad && bad.why !== 'says wrong number'))) rest.push(main);
+  const fields = bad ? { cell: '', status: 'Back to Google: ' + nice(main) + ' ' + bad.why } : { status: 'Check: ' + why };
+  if (!(await trySave(api, lead, fields, [g, ...rest]))) return tellTeam(api, lead, bad ? nice(main) + ' ' + bad.why : why);
+  return onGoogle ? 'told the team' : 'back to Google';
 }
 
 // The main phone is already a real number: we moved it, or someone on the team did.
@@ -286,6 +319,7 @@ async function settle(api, lead) {
   const { contact, chat, main, status } = lead, sent = chat.sent[main] || [];
   if (chat.bad.has(main)) return backToGoogle(api, lead);
   const got = chat.heard.has(main) || sent.some((t) => t.got), waiting = status.startsWith('Texting ');
+  const ours = /^(?:Texting|On their cell)/.test(status) && status.includes(nice(main));
   if (!got && waiting && !within(4, status)) {
     const last = sent[sent.length - 1];
     if (last && last.failed) return tellTeam(api, lead, 'our text to ' + nice(main) + ' was blocked');
@@ -296,22 +330,34 @@ async function settle(api, lead) {
     }
   }
   const missing = !seconds(contact).some((p) => tenDigits(p.phone) === chat.google[0]);
-  const next = got ? 'On their cell: ' + nice(main) : status;
-  if (missing) {
-    // The Google number belongs on this contact too. If another contact has it, leave it there.
-    try {
-      await save(api, lead, { google: nice(chat.google[0]), status: next }, [contact.phone, chat.google[0], ...seconds(contact, main)]);
-      return got ? 'on their cell' : 'waiting to hear';
-    } catch (e) { if (e.status !== 400) throw e; }
-  }
+  // Moved by a person: say so, and never undo it.
+  const next = !ours ? 'Moved by hand to ' + nice(main) : got ? 'On their cell: ' + nice(main) : status;
+  const did = !ours ? 'moved by hand' : got ? 'on their cell' : 'waiting to hear';
+  // The Google number belongs on this contact too. If another contact has it, leave it there.
+  if (missing && (await trySave(api, lead, { google: nice(chat.google[0]), status: next }, [contact.phone, chat.google[0], ...seconds(contact, main)]))) return did;
   if (next !== status) await save(api, lead, { status: next });
-  return got ? 'on their cell' : 'waiting to hear';
+  return did;
 }
 
 async function run(api, lead, step) {
+  if (!lead.chat.google.length) {
+    if (lead.step) await save(api, lead, { step: '' }); // somebody set it by hand; nothing to do here
+    return 'not a Google text lead';
+  }
+  const did = await decide(api, lead, step);
+  // A status without its step word: an earlier save was cut off halfway, so nothing has started yet.
+  if (!lead.step && stepFor(lead.status)) await save(api, lead, { step: stepFor(lead.status) });
+  // An open move has to end, or the double check would never stop. After 15 quiet minutes it's
+  // either fine without a receipt, or a person should look.
+  if (!OPEN.test(lead.status) || within(15, lead.status)) return did;
+  if (lead.onGoogle) return tellTeam(api, lead, 'the move to their cell never finished');
+  await save(api, lead, { status: 'On their cell: ' + nice(lead.main) + ', no receipt yet' });
+  return 'on their cell, no receipt';
+}
+
+async function decide(api, lead, step) {
   const { contact, chat, main, status, onGoogle } = lead, g = chat.google[0];
-  if (!g) return 'not a Google text lead';
-  if (chat.stopped) return /^(?:Moving|Texting|On their cell)/.test(status) ? tellTeam(api, lead, 'they texted STOP') : 'they said stop';
+  if (chat.stopped) return /^(?:Moving|Texting|On their cell)/.test(status) ? tellTeam(api, lead, "they texted STOP, so don't text them") : 'they said stop';
 
   if (lead.blocked && lead.mainWorks) await save(api, lead, {}); // an older number caused the block
   const r = readCell(chat);
@@ -319,15 +365,15 @@ async function run(api, lead, step) {
   // answered. Any other main phone was somebody's choice.
   const canUndo = !onGoogle && /^(?:Texting|On their cell)/.test(status) && status.includes(nice(main)) && r.typed.includes(main) && !chat.heard.has(main);
   if (!onGoogle && (main === r.number || !canUndo)) return settle(api, lead);
-  // Not sure: a person decides. If we had already moved them, Google goes back first.
-  const ask = (why) => (onGoogle ? tellTeam(api, lead, why) : backToGoogle(api, lead, why));
+  // Not sure: a person decides, with the chat on Google.
+  const ask = (why) => (onGoogle && status === 'Check: ' + why ? 'told the team' : backToGoogle(api, lead, why));
 
   if (!r.number) {
     if (!onGoogle) return ask(nice(main) + ' ' + (r.why || 'may not be theirs'));
     if (r.bad && !r.again) return 'waiting for a new number';
     if (r.why) return ask(nice(r.maybe) + ' ' + r.why);
     const saved = tenDigits(field(contact, 'cell'));
-    if (saved.length === 10 && !chat.google.includes(saved)) return tellTeam(api, lead, 'the AI saved ' + nice(saved) + ', but they never typed it out');
+    if (saved.length === 10 && !chat.google.includes(saved)) return ask('the AI saved ' + nice(saved) + ', but they never typed it out');
     return 'no number yet';
   }
 
@@ -339,21 +385,34 @@ async function run(api, lead, step) {
   const taken = (await api('GET', '/contacts/search/duplicate', { locationId: LOCATION, number: '+1' + r.number })).contact;
   if (taken && taken.id !== contact.id) {
     const who = [taken.firstName, taken.lastName].filter(Boolean).join(' ');
-    return ask(nice(r.number) + ' is already on another contact' + (who ? ' (' + who + ')' : ''));
+    return ask(nice(r.number) + ' is already on another contact' + (who ? ' (' + who + ')' : '') + ', so text them there');
   }
 
   const rest = seconds(contact, r.number, g, ...(onGoogle ? [] : [main]));
-  const fields = { cell: nice(r.number), google: nice(g) };
-  if (step !== 'switch' || !status.startsWith('Moving to ')) {
-    if (onGoogle && status.startsWith('Moving to ' + nice(r.number)) && within(4, status)) return 'already moving';
+  if (onGoogle && main && main !== g) rest.push(main); // an older Google number
+  const fields = { cell: nice(r.number), google: nice(g) }, told = status.startsWith('Moving to ' + nice(r.number));
+  // Told them on Google minutes ago and it still hasn't moved: finish it, don't tell them twice.
+  const go = step === 'switch' ? status.startsWith('Moving to ') : told && !within(4, status);
+  if (!go) {
+    if (onGoogle && told) return 'already moving';
+    // It already failed once and the team knows. Trying again would only text the customer again.
+    if (/^Check: (?:GoHighLevel would not take|the move to) /.test(status) && status.includes(nice(r.number))) return 'told the team';
     // The automation tells them on Google first, so Google has to be the main phone until then.
-    await save(api, lead, { ...fields, status: 'Moving to ' + nice(r.number) + ', ' + clock(Date.now()) }, onGoogle ? null : [g, ...rest]);
-    return 'moving';
+    if (await trySave(api, lead, { ...fields, status: 'Moving to ' + nice(r.number) + ', ' + clock(Date.now()) }, [g, ...rest])) return 'moving';
+    return tellTeam(api, lead, 'could not put ' + nice(g) + ' back as the main number');
   }
-  await save(api, lead, { ...fields, status: 'Texting ' + nice(r.number) + ', ' + clock(Date.now()) }, [r.number, g, ...rest]);
-  const now = (await api('GET', '/contacts/' + contact.id)).contact;
-  if (tenDigits(now.phone) === r.number && seconds(now).some((p) => tenDigits(p.phone) === g)) return 'switched';
-  return tellTeam(api, { ...lead, contact: now }, 'the move to ' + nice(r.number) + " didn't stick");
+  if (!(await trySave(api, lead, { ...fields, status: 'Texting ' + nice(r.number) + ', ' + clock(Date.now()) }, [r.number, g, ...rest]))) {
+    return tellTeam(api, lead, 'GoHighLevel would not take ' + nice(r.number) + ' as their number');
+  }
+  let now;
+  for (let look = 1; look <= 3; look++) {
+    now = (await api('GET', '/contacts/' + contact.id)).contact;
+    if (tenDigits(now.phone) === r.number && seconds(now).some((p) => tenDigits(p.phone) === g)) return 'switched';
+    await pause(look * 500);
+  }
+  if (field(now, 'status') !== lead.status) return 'somebody else changed it';
+  Object.assign(lead, { main: tenDigits(now.phone), numbers: numbers(now) });
+  return tellTeam(api, lead, 'the move to ' + nice(r.number) + " didn't stick");
 }
 
 const reply = (statusCode, obj) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
@@ -371,9 +430,15 @@ exports.handler = async (event) => {
   const token = process.env.GHL_TOKEN;
   if (!token) return reply(500, { ok: false, error: 'GHL_TOKEN not configured' });
   try {
-    const api = caller(token), lead = await load(api, id);
-    if (!lead) return reply(403, { ok: false, error: 'contact not found' });
-    return reply(200, { ok: true, did: await run(api, lead, step) }); // no names or numbers: this address is public
+    const api = caller(token);
+    for (let go = 1; ; go++) {
+      const lead = await load(api, id);
+      if (!lead) return reply(403, { ok: false, error: 'contact not found' });
+      try {
+        return reply(200, { ok: true, did: await run(api, lead, step) }); // no names or numbers: this address is public
+      } catch (e) { if (!e.startOver || go === 4) throw e; }
+      await pause(go * 300);
+    }
   } catch (e) {
     return reply(502, { ok: false, error: e.status ? e.message : 'could not finish' });
   }
